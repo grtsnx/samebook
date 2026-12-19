@@ -4,6 +4,8 @@
 //   - "always" pages are open in every task (like the General page).
 //   - "topic" pages open when a task is about that topic (Design, Backend, Writing...).
 //   - any page can also be pinned to folders, so it opens whenever you work there.
+//   - a page can include other pages: "frontend" can include "design" and "coding".
+//     Opening it opens them too, and it opens by itself when a task needs all of them.
 
 export const KINDS = ['rule', 'like', 'avoid', 'decision'] as const;
 export type Kind = (typeof KINDS)[number];
@@ -56,6 +58,8 @@ export interface Page {
   opens: Opens;
   /** folders where this page opens on its own */
   folders: string[];
+  /** other pages that open together with this one */
+  includes: string[];
   created_at: string;
   updated_at: string;
   deleted_at?: string;
@@ -85,6 +89,7 @@ export interface NewPage {
   about?: string;
   opens?: Opens;
   folders?: string[];
+  includes?: string[];
 }
 
 export interface PageChanges {
@@ -93,6 +98,8 @@ export interface PageChanges {
   opens?: Opens;
   addFolder?: string;
   removeFolder?: string;
+  addInclude?: string;
+  removeInclude?: string;
 }
 
 export interface Similar {

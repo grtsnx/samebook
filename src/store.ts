@@ -1,6 +1,6 @@
 // The shared book. Every AI helper reads and writes this one file.
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -20,7 +20,7 @@ interface NoteRow {
   created_at: string; updated_at: string; deleted_at: string | null; superseded_by: string | null; history: string;
 }
 interface PageRow {
-  name: string; title: string; about: string | null; opens: string; folders: string;
+  name: string; title: string; about: string | null; opens: string; folders: string; includes: string;
   created_at: string; updated_at: string; deleted_at: string | null;
 }
 
@@ -36,9 +36,43 @@ export function openStore(dir: string = samebookHome()): Store {
     id TEXT PRIMARY KEY, page TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, why TEXT,
     tags TEXT NOT NULL DEFAULT '', source TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     deleted_at TEXT, superseded_by TEXT, history TEXT NOT NULL DEFAULT '[]')`);
+  // Upgrade books made by older versions.
+  const pageCols = new Set((db.prepare('PRAGMA table_info(pages)').all() as unknown as { name: string }[]).map((c) => c.name));
+  if (!pageCols.has('includes')) db.exec("ALTER TABLE pages ADD COLUMN includes TEXT NOT NULL DEFAULT '[]'");
   const store = new Store(db);
   store.ensureGeneral();
+  dailyBackup(db, dir);
   return store;
+}
+
+// ---- backups --------------------------------------------------------------------
+export const backupsDir = (dir: string = samebookHome()): string => join(dir, 'backups');
+const KEEP_BACKUPS = 14;
+
+/** Once a day, save a copy of the book. Keeps the last 14 days. Never throws. */
+function dailyBackup(db: DatabaseSync, dir: string): void {
+  try {
+    const folder = backupsDir(dir);
+    const file = join(folder, `samebook-${new Date().toISOString().slice(0, 10)}.db`);
+    if (existsSync(file)) return;
+    mkdirSync(folder, { recursive: true });
+    db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    const all = readdirSync(folder).filter((f) => /^samebook-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
+    for (const old of all.slice(0, Math.max(0, all.length - KEEP_BACKUPS))) rmSync(join(folder, old));
+  } catch { /* a missed backup must never break anything */ }
+}
+
+export function listBackups(dir: string = samebookHome()): string[] {
+  const folder = backupsDir(dir);
+  return existsSync(folder) ? readdirSync(folder).filter((f) => f.endsWith('.db')).sort().reverse() : [];
+}
+
+// ---- secrets --------------------------------------------------------------------
+/** Text that looks like a key, token or password. Such notes are refused. */
+const SECRETY = /(sk[-_][a-z0-9]{6,}|\b(api[_-]?key|secret|token|password|passwd)\b\s*[:=]|bearer\s+[a-z0-9._-]{8,}|-----BEGIN|\b[a-f0-9]{32,}\b|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{16}\b)/i;
+export const looksSecret = (text: string | undefined): boolean => !!text && SECRETY.test(text);
+function refuseSecrets(...texts: (string | undefined)[]): void {
+  if (texts.some(looksSecret)) throw new Error('that looks like a password, key or token. Samebook never saves those.');
 }
 
 // ---- small helpers ----------------------------------------------------------
@@ -63,7 +97,8 @@ const toNote = (r: NoteRow): Note => ({
 });
 const toPage = (r: PageRow): Page => ({
   name: r.name, title: r.title, about: r.about || undefined, opens: isOpens(r.opens) ? r.opens : 'topic',
-  folders: JSON.parse(r.folders || '[]') as string[], created_at: r.created_at, updated_at: r.updated_at,
+  folders: JSON.parse(r.folders || '[]') as string[], includes: JSON.parse(r.includes || '[]') as string[],
+  created_at: r.created_at, updated_at: r.updated_at,
   deleted_at: r.deleted_at || undefined,
 });
 
@@ -86,8 +121,14 @@ const STOP = new Set(('the a an and or but to of in on for with is are be it thi
 const NEG = /\b(never|don'?t|do not|avoid|no|not|stop|without|instead of)\b/i;
 export const words = (s: string): Set<string> => new Set(s.toLowerCase().replace(/[^a-z0-9#+.\s-]/g, ' ').split(/[\s-]+/)
   .map((w) => w.replace(/^[.]+|[.]+$/g, '')).filter((w) => w.length > 2 && !STOP.has(w)));
-// "buttons" should match "button", "styles" should match "style".
-const stem = (w: string): string => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+// "buttons" -> "button", "styles" -> "style", "fixes" -> "fix", "categories" -> "category".
+const stem = (w: string): string => {
+  if (w.length <= 3) return w;
+  if (w.endsWith('ies') && w.length > 4) return w.slice(0, -3) + 'y';
+  if (/(x|ch|sh|ss)es$/.test(w)) return w.slice(0, -2);
+  if (w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+  return w;
+};
 
 function overlap(a: string, b: string): { score: number; shared: string[] } {
   const A = words(a), B = words(b);
@@ -100,23 +141,31 @@ function overlap(a: string, b: string): { score: number; shared: string[] } {
 export class Store {
   constructor(private readonly db: DatabaseSync) {}
 
+  /** Write a full, consistent copy of the book to a file. */
+  saveCopy(file: string): void {
+    mkdirSync(join(file, '..'), { recursive: true });
+    this.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+  }
+
+  close(): void { this.db.close(); }
+
   // ---------- pages ----------
   #pageRow(name: string): PageRow | undefined {
     return (this.db.prepare('SELECT * FROM pages WHERE name = ?').get(name) as PageRow | undefined) ?? undefined;
   }
 
   #writePage(p: Page): void {
-    this.db.prepare(`INSERT OR REPLACE INTO pages (name, title, about, opens, folders, created_at, updated_at, deleted_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(p.name, p.title, p.about || null, p.opens, JSON.stringify(p.folders), p.created_at, p.updated_at,
-        p.deleted_at || null);
+    this.db.prepare(`INSERT OR REPLACE INTO pages (name, title, about, opens, folders, includes, created_at, updated_at, deleted_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(p.name, p.title, p.about || null, p.opens, JSON.stringify(p.folders), JSON.stringify(p.includes ?? []),
+        p.created_at, p.updated_at, p.deleted_at || null);
   }
 
   ensureGeneral(): void {
     if (this.#pageRow(DEFAULT_PAGE)) return;
     const t = now();
     this.#writePage({ name: DEFAULT_PAGE, title: 'General', about: 'Likes and rules for every task',
-      opens: 'always', folders: [], created_at: t, updated_at: t });
+      opens: 'always', folders: [], includes: [], created_at: t, updated_at: t });
   }
 
   page(name: string): Page | undefined {
@@ -131,16 +180,18 @@ export class Store {
     return list.sort((a, b) => (a.name === DEFAULT_PAGE ? -1 : b.name === DEFAULT_PAGE ? 1 : a.name.localeCompare(b.name)));
   }
 
-  addPage({ name, title, about, opens = 'topic', folders = [] }: NewPage): Page {
+  addPage({ name, title, about, opens = 'topic', folders = [], includes = [] }: NewPage): Page {
     const slug = pageName(name);
     if (!slug) throw new Error('page name is empty');
     if (!isOpens(opens)) throw new Error('opens must be "always" or "topic"');
     if (this.page(slug)) throw new Error(`there is already a page called "${slug}"`);
     const old = this.#pageRow(slug);
     const t = old ? after(old.updated_at) : now();
+    const inc = [...new Set(includes.map(pageName))].filter((n) => n && n !== slug);
     const p: Page = { name: slug, title: title?.trim() || titleFrom(slug), about: about?.trim() || undefined, opens,
-      folders: [...new Set(folders.map(normFolder))], created_at: old?.created_at ?? t, updated_at: t };
+      folders: [...new Set(folders.map(normFolder))], includes: inc, created_at: old?.created_at ?? t, updated_at: t };
     this.#writePage(p);
+    for (const n of inc) this.ensurePage(n);
     return p;
   }
 
@@ -162,6 +213,12 @@ export class Store {
     }
     if (ch.addFolder) next.folders = [...new Set([...next.folders, normFolder(ch.addFolder)])];
     if (ch.removeFolder) next.folders = next.folders.filter((f) => f !== normFolder(ch.removeFolder!));
+    if (ch.addInclude) {
+      const inc = this.ensurePage(ch.addInclude).page.name;
+      if (inc === p.name) throw new Error('a page cannot include itself');
+      next.includes = [...new Set([...next.includes, inc])];
+    }
+    if (ch.removeInclude) next.includes = next.includes.filter((n) => n !== pageName(ch.removeInclude!));
     next.updated_at = after(p.updated_at);
     this.#writePage(next);
     return next;
@@ -178,6 +235,7 @@ export class Store {
     for (const n of notes) this.update(n.id, { page: target.name });
     const t = after(p.updated_at);
     this.#writePage({ ...p, deleted_at: t, updated_at: t });
+    for (const other of this.pages()) if (other.includes.includes(p.name)) this.updatePage(other.name, { removeInclude: p.name });
     return { page: p, moved: notes.length };
   }
 
@@ -198,21 +256,46 @@ export class Store {
     const f = folder ? normFolder(folder) : null;
     const topicWords = new Set([...words(topic ?? '')].map(stem));
     const askedNames = new Set(asked.map(pageName));
-    const opened: OpenedBook['pages'] = [];
-    const closed: Page[] = [];
+    const all = this.pages();
+    const byName = new Map(all.map((p) => [p.name, p]));
+    const notesOf = new Map(all.map((p) => [p.name, this.list({ pages: [p.name] })]));
+    const why = new Map<string, string>();
 
-    for (const p of this.pages()) {
-      const notes = this.list({ pages: [p.name] });
-      let why = '';
-      if (p.opens === 'always') why = 'always open';
-      else if (f && p.folders.some((root) => inFolder(f, root))) why = `you are working in ${p.folders.find((root) => inFolder(f, root))}`;
-      else if (askedNames.has(p.name)) why = 'asked for';
+    // 1. Pages that open on their own.
+    for (const p of all) {
+      const notes = notesOf.get(p.name) ?? [];
+      if (p.opens === 'always') why.set(p.name, 'always open');
+      else if (f && p.folders.some((root) => inFolder(f, root))) why.set(p.name, `you are working in ${p.folders.find((root) => inFolder(f, root))}`);
+      else if (askedNames.has(p.name)) why.set(p.name, 'asked for');
       else if (topicWords.size) {
         const pageWords = new Set([...words(`${p.name} ${p.title} ${p.about ?? ''} ${notes.flatMap((n) => n.tags).join(' ')}`)].map(stem));
         const hit = [...topicWords].find((w) => pageWords.has(w));
-        if (hit) why = `the task is about "${hit}"`;
+        if (hit) why.set(p.name, `the task is about "${hit}"`);
       }
-      if (why) opened.push({ page: p, why, notes });
+    }
+    // 2. Combined pages ("frontend" = design + coding) open when the task needs all their parts.
+    for (const p of all) {
+      if (why.has(p.name) || p.includes.length < 2) continue; // only pages that combine 2+ others
+      if (p.includes.every((n) => why.has(n))) {
+        why.set(p.name, `the task needs ${p.includes.map((n) => byName.get(n)?.title ?? n).join(' and ')}`);
+      }
+    }
+    // 3. An open page brings the pages it includes (and theirs).
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const name of [...why.keys()]) {
+        for (const inc of byName.get(name)?.includes ?? []) {
+          if (!why.has(inc) && byName.has(inc)) { why.set(inc, `part of ${byName.get(name)!.title}`); grew = true; }
+        }
+      }
+    }
+
+    const opened: OpenedBook['pages'] = [];
+    const closed: Page[] = [];
+    for (const p of all) {
+      const w = why.get(p.name);
+      if (w) opened.push({ page: p, why: w, notes: notesOf.get(p.name) ?? [] });
       else closed.push(p);
     }
     return { pages: opened, closed };
@@ -259,6 +342,7 @@ export class Store {
     checkKind(kind);
     const clean = String(text ?? '').trim();
     if (!clean) throw new Error('text is empty');
+    refuseSecrets(clean, why);
     const { page: pg, created } = this.ensurePage(page);
     const same = this.db.prepare(`SELECT * FROM notes WHERE lower(text) = lower(?) AND page = ?
       AND deleted_at IS NULL AND superseded_by IS NULL`).get(clean, pg.name) as NoteRow | undefined;
@@ -308,6 +392,7 @@ export class Store {
     if (ch.tags !== undefined) next.tags = cleanTags(ch.tags);
     if (ch.page !== undefined) next.page = this.ensurePage(ch.page).page.name;
     if (!next.text) throw new Error('text is empty');
+    refuseSecrets(next.text, next.why);
     const change = ch.page !== undefined && next.page !== old.page ? `moved from page ${old.page}` : 'edited';
     next.history = [...old.history, this.#snapshot(old, change)];
     next.updated_at = after(old.updated_at);
@@ -350,7 +435,7 @@ export class Store {
       const r = raw as Partial<Page> | null;
       if (!r?.name || !r.title || !r.created_at || !r.updated_at) continue;
       const p: Page = { ...(r as Page), opens: isOpens(r.opens) ? r.opens : 'topic',
-        folders: Array.isArray(r.folders) ? r.folders : [] };
+        folders: Array.isArray(r.folders) ? r.folders : [], includes: Array.isArray(r.includes) ? r.includes : [] };
       const mine = this.#pageRow(p.name);
       if (!mine) { this.#writePage(p); added++; }
       else if (p.updated_at > mine.updated_at) { this.#writePage(p); changed++; }
@@ -386,7 +471,8 @@ function notesByKind(notes: Note[], level: string): string[] {
 }
 
 const pageLine = (p: Page): string =>
-  `${p.name}${p.about ? ` (${p.about})` : ''}${p.folders.length ? ` [opens in ${p.folders.join(', ')}]` : ''}`;
+  `${p.name}${p.about ? ` (${p.about})` : ''}${p.includes.length ? ` [includes ${p.includes.join(' + ')}]` : ''}` +
+  `${p.folders.length ? ` [opens in ${p.folders.join(', ')}]` : ''}`;
 
 /** What a helper sees when it opens the book. */
 export function formatOpened(book: OpenedBook): string {
@@ -421,6 +507,7 @@ export function formatNotes(notes: Note[], pages: Page[]): string {
 export function formatPages(pages: Page[], counts: Map<string, number>): string {
   return pages.map((p) => `${p.name.padEnd(16)} ${String(counts.get(p.name) ?? 0).padStart(3)} notes  ` +
     `${p.opens === 'always' ? 'always open' : 'opens by topic'}${p.folders.length ? ` + in ${p.folders.join(', ')}` : ''}` +
+    `${p.includes.length ? ` (includes ${p.includes.join(' + ')})` : ''}` +
     `${p.about ? `  - ${p.about}` : ''}`).join('\n');
 }
 

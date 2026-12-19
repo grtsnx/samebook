@@ -1,18 +1,25 @@
 #!/usr/bin/env bun
 // The `samebook` command you type in the terminal.
 import { parseArgs } from 'node:util';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { copyFileSync, existsSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import {
   openStore, formatNotes, formatOpened, formatPages, formatSimilar, formatHistory, samebookHome, pageName,
-  DEFAULT_PAGE, type Store,
+  backupsDir, listBackups, DEFAULT_PAGE, type Store,
 } from '../src/store.ts';
 import { KINDS, isKind, errorMessage, type Kind, type Page } from '../src/types.ts';
 import { VERSION } from '../src/version.ts';
 
 const HELP = `samebook ${VERSION}: one shared book of your likes, rules and decisions for all your AI helpers
 
-The book has pages. "general" is always open. Topic pages (design, backend, writing...)
-open when a task is about them. Any page can be pinned to a folder.
+The book has pages (chapters). "general" is always open. Topic pages (design, coding...)
+open when a task is about them. A page can include others ("frontend" = design + coding),
+and any page can be pinned to a folder.
+
+Start here
+  samebook starter                 add ready-made chapters: Design, Coding, Coding + Design, Backend, Writing
+  samebook doctor                  check that everything is plugged in and working
 
 Notes
   samebook add "<text>" [--page design] [--kind rule|like|avoid|decision] [--why "..."] [--tags a,b] [--replaces <id>]
@@ -25,10 +32,12 @@ Notes
 
 Pages
   samebook pages                   list the pages
-  samebook page add <name> [--about "..."] [--always] [--here]
+  samebook page add <name> [--about "..."] [--always] [--here] [--includes design,coding]
   samebook page edit <name> [--title "..."] [--about "..."] [--always | --topic-only]
   samebook page pin <name> [folder]      open this page whenever you work in that folder (default: here)
   samebook page unpin <name> [folder]
+  samebook page include <name> <other>   opening <name> also opens <other>
+  samebook page exclude <name> <other>
   samebook page rm <name> [--move-to general]
 
 Reading
@@ -50,9 +59,15 @@ Sharing between computers or with a team
   samebook sync                    pull and push now (also happens on its own)
   samebook sync off                stop sharing (your book stays on this computer)
 
+Keeping it safe and up to date
+  samebook backups                 list the daily backups (the last 14 days are kept)
+  samebook backups restore <date>  put a backup back, e.g. samebook backups restore 2026-12-19
+  samebook update                  get the newest Samebook
+
 Other
   samebook where                   where your book is saved
   samebook serve                   the plug itself (your AI helpers start this, not you)
+  samebook hook <app>              what the hooks run (your AI apps start this, not you)
 
   kinds    rule = always do, like = taste/style, avoid = never do, decision = choice already made`;
 
@@ -64,6 +79,7 @@ const options = {
   text: { type: 'string' },
   title: { type: 'string' },
   about: { type: 'string' },
+  includes: { type: 'string' },
   topic: { type: 'string' },
   search: { type: 'string', short: 's' },
   replaces: { type: 'string' },
@@ -99,6 +115,41 @@ function herePage(store: Store): Page {
   return p;
 }
 
+/** Check everything and say, in plain words, what to fix. */
+async function doctor(store: Store): Promise<void> {
+  const { TOOLS } = await import('../src/connect.ts');
+  const { isSyncSetUp, sync } = await import('../src/sync.ts');
+  const ok = (good: boolean | null, text: string): string => `${good === null ? '  -' : good ? '  ✓' : '  ✗'} ${text}`;
+  let problems = 0;
+  const flag = (good: boolean | null, text: string): void => { if (good === false) problems++; console.log(ok(good, text)); };
+
+  console.log('Your book');
+  flag(true, `saved at ${join(samebookHome(), 'samebook.db')}`);
+  flag(true, `${store.pages().length} pages, ${store.list().length} notes`);
+  const backups = listBackups();
+  flag(backups.length > 0, backups.length ? `${backups.length} daily backups (newest ${backups[0]?.replace(/^samebook-|\.db$/g, '')})` : 'no backups yet');
+
+  console.log('\nAI helpers');
+  for (const [name, tool] of Object.entries(TOOLS)) {
+    if (!tool.found()) { console.log(ok(null, `${name}: not installed`)); continue; }
+    const st = tool.status();
+    const parts = [st.plug ? 'plug ✓' : 'plug ✗', st.hooks === null ? null : st.hooks ? 'hooks ✓' : 'hooks ✗',
+      st.reminder === null ? null : st.reminder ? 'reminder ✓' : 'reminder ✗'].filter(Boolean).join('  ');
+    const good = st.plug && st.hooks !== false && st.problems.length === 0;
+    flag(good, `${name}: ${parts}${st.problems.length ? `  (${st.problems.join('; ')})` : ''}`);
+  }
+
+  console.log('\nSharing');
+  if (!isSyncSetUp()) console.log(ok(null, 'off (only this computer). Turn on with: samebook sync setup <private repo>'));
+  else {
+    try { await sync(store); flag(true, 'on, and the shared repo is reachable'); }
+    catch (e) { flag(false, `on, but syncing failed: ${errorMessage(e)}`); }
+  }
+
+  console.log(problems ? `\n${problems} thing(s) need fixing. Usually this fixes it: samebook connect all` : '\nEverything looks good.');
+  if (problems) process.exitCode = 1;
+}
+
 const pageCounts = (store: Store): Map<string, number> => {
   const counts = new Map<string, number>();
   for (const n of store.list()) counts.set(n.page, (counts.get(n.page) ?? 0) + 1);
@@ -111,6 +162,10 @@ async function main(): Promise<void> {
   if (cmd === '--version' || cmd === '-v') return console.log(VERSION);
 
   if (cmd === 'serve') return (await import('../src/server.ts')).serve();
+  if (cmd === 'hook') {
+    const { runHook, isHookApp } = await import('../src/hooks.ts');
+    return runHook(isHookApp(rest[0]) ? rest[0] : 'claude');
+  }
   if (cmd === 'connect' || cmd === 'disconnect') {
     console.log(cmd === 'connect' ? 'Plugging Samebook into your AI helpers:' : 'Unplugging Samebook:');
     (await import('../src/connect.ts')).run(cmd, rest);
@@ -198,8 +253,9 @@ async function main(): Promise<void> {
       let msg = '';
       if (sub === 'add') {
         const p = store.addPage({ name, title: o.title, about: o.about, opens: o.always ? 'always' : 'topic',
-          folders: o.here ? [process.cwd()] : [] });
-        msg = `Made page "${p.name}" (${p.opens === 'always' ? 'always open' : 'opens when a task is about it'}).`;
+          folders: o.here ? [process.cwd()] : [], includes: o.includes ? o.includes.split(',') : [] });
+        msg = `Made page "${p.name}" (${p.opens === 'always' ? 'always open' : 'opens when a task is about it'}` +
+          `${p.includes.length ? `, includes ${p.includes.join(' + ')}` : ''}).`;
       } else if (sub === 'edit') {
         const p = store.updatePage(name, { title: o.title, about: o.about,
           opens: o.always ? 'always' : o['topic-only'] ? 'topic' : undefined });
@@ -210,11 +266,17 @@ async function main(): Promise<void> {
       } else if (sub === 'unpin') {
         const p = store.updatePage(name, { removeFolder: folder });
         msg = `Page "${p.name}" no longer opens on its own in ${folder}.`;
+      } else if (sub === 'include') {
+        const p = store.updatePage(name, { addInclude: need('page to include', 2) });
+        msg = `Opening "${p.name}" now also opens: ${p.includes.join(', ')}.`;
+      } else if (sub === 'exclude') {
+        const p = store.updatePage(name, { removeInclude: need('page to take out', 2) });
+        msg = `"${p.name}" now includes: ${p.includes.join(', ') || 'nothing'}.`;
       } else if (sub === 'rm') {
         const { page, moved } = store.removePage(name, { moveTo: o['move-to'] ?? DEFAULT_PAGE });
         msg = `Tore out page "${page.name}". ${moved} notes moved to "${o['move-to'] ?? DEFAULT_PAGE}".`;
       } else {
-        throw new Error(`unknown page command "${sub}" (use add, edit, pin, unpin, rm)`);
+        throw new Error(`unknown page command "${sub}" (use add, edit, pin, unpin, include, exclude, rm)`);
       }
       console.log(msg);
       await shareChange(store);
@@ -260,6 +322,49 @@ async function main(): Promise<void> {
         const r = await s.sync(store);
         console.log(`Synced. ${r.pulled.added} new and ${r.pulled.changed} changed came in${r.pushed ? '; yours were sent' : ''}.`);
       }
+      break;
+    }
+    case 'starter': {
+      const { addStarterPages } = await import('../src/starter.ts');
+      const added = addStarterPages(store);
+      console.log(added.length ? `Added ${added.length} chapters:\n` : 'You already have all the starter chapters.\n');
+      console.log(formatPages(store.pages(), pageCounts(store)));
+      console.log('\nNow just tell any AI helper your rules, e.g. "save on the design page: no purple gradients".');
+      await shareChange(store);
+      break;
+    }
+    case 'doctor': {
+      await doctor(store);
+      break;
+    }
+    case 'backups': {
+      if (args[0] === 'restore') {
+        const date = need('backup date, e.g. 2026-12-19', 1);
+        const file = join(backupsDir(), `samebook-${date}.db`);
+        if (!existsSync(file)) throw new Error(`no backup from ${date}. See: samebook backups`);
+        const target = join(samebookHome(), 'samebook.db');
+        // Save the book as it is right now, close it, then put the backup in its place.
+        store.saveCopy(join(backupsDir(), `before-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.db`));
+        store.close();
+        for (const extra of [target + '-wal', target + '-shm']) rmSync(extra, { force: true });
+        copyFileSync(file, target);
+        console.log(`Your book is back to how it was on ${date}. (The book from just now was saved too, in ${backupsDir()}.)`);
+        break;
+      }
+      const list = listBackups();
+      console.log(list.length ? `Daily backups in ${backupsDir()}:\n${list.map((f) => `  ${f.replace(/^samebook-|\.db$/g, '')}`).join('\n')}\n\nPut one back with: samebook backups restore <date>`
+        : 'No backups yet. One is made each day the book is used.');
+      break;
+    }
+    case 'update': {
+      const repo = join(dirname(new URL(import.meta.url).pathname), '..');
+      if (existsSync(join(repo, '.git'))) {
+        console.log(`You're using a local copy in ${repo}. Update it with: cd ${repo} && git pull && bun install`);
+        break;
+      }
+      console.log('Getting the newest Samebook...');
+      execFileSync('bun', ['install', '-g', 'github:grtsnx/samebook'], { stdio: 'inherit' });
+      execFileSync(process.execPath, [join(repo, 'bin', 'samebook.ts'), 'connect', 'all'], { stdio: 'inherit' });
       break;
     }
     case 'where':

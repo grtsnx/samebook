@@ -32,7 +32,8 @@ you know this problem:
 > So you say it again. And again. To every helper.
 
 **Samebook fixes that.** It's a small book that lives on your computer.
-Every AI helper reads it before it starts working, and writes in it when you tell it something new.
+Every AI helper gets the right pages of it **automatically** before it starts working,
+and writes in it when you tell it something new.
 
 ```mermaid
 flowchart LR
@@ -69,12 +70,26 @@ bun install -g github:grtsnx/samebook
 samebook connect all
 ```
 
-### Step 3: Restart your AI helpers
+### Step 3: Add the ready-made chapters (recommended)
+
+```bash
+samebook starter
+```
+
+This gives your book chapters for **Design**, **Coding**, **Coding + Design**, **Backend** and **Writing** (see [Chapters](#-chapters-the-right-rules-for-the-right-job) below).
+
+### Step 4: Restart your AI helpers
 
 Close and reopen Claude Code, Codex, Cursor or Gemini. **That's it.** 🎉
 
+Not sure it worked? Run `samebook doctor`. Everything should have a ✓.
+
+> [!IMPORTANT]
+> **Using Codex?** The first time you open it, Codex asks you to **review new hooks**. Say yes.
+> (You can also type `/hooks` inside Codex.) This is a safety step Codex does for every new hook.
+
 > [!TIP]
-> **Using Cursor?** Cursor needs one extra step. Open **Cursor → Settings → Rules → User Rules** and paste:
+> **Using Cursor?** For best results, open **Cursor → Settings → Rules → User Rules** and paste:
 >
 > `At the start of every task, call samebook_recall (with the folder and what the task is about) and follow it. Save lasting preferences with samebook_remember.`
 
@@ -93,6 +108,21 @@ Close and reopen Claude Code, Codex, Cursor or Gemini. **That's it.** 🎉
 
 You don't need to learn any commands. The terminal commands further down are **optional**.
 
+### ⚡ It's automatic
+
+You don't have to tell a helper to "check the book". Samebook plugs into each app's **hooks**,
+so the app itself hands the right pages to the AI:
+
+| App | When a chat starts | On every message |
+|---|---|---|
+| Claude Code | ✅ General + your project's pages | ✅ adds any chapter the message needs |
+| Codex | ✅ | ✅ |
+| Gemini / Antigravity | ✅ | ✅ |
+| Cursor | ✅ | ➖ (Cursor doesn't allow this yet) |
+
+It never repeats itself: a chapter is only handed over again if something on it changed.
+It takes about **0.05 seconds**, so you won't notice it.
+
 ---
 
 ## 🎨 The 4 kinds of notes
@@ -108,26 +138,44 @@ Every note in your book is one of these. The colours match what you see in the a
 
 ---
 
-## 📑 Pages: the right rules for the right job
+## 📑 Chapters: the right rules for the right job
 
-Your book has **pages**, like chapters. That way a helper fixing your database
+Your book has **chapters** (also called pages). That way a helper fixing a bug
 doesn't get a long list of font rules it doesn't need.
 
-| Page | When it opens | Example notes |
+`samebook starter` gives you these:
+
+| Chapter | Opens when the task is about… | Example notes |
 |---|---|---|
 | 📌 **General** | **Every** task | 🔴 No purple gradients · 🔵 Always write TypeScript |
-| 🎨 **Design** | When the task is about design, colours, buttons… | 🟢 Soft shadows · 🔴 Max two fonts |
-| 🗄️ **Backend** | When the task is about APIs or databases | 🟣 We use Postgres |
-| ✍️ **Writing** | When the task is about emails, docs or copy | 🟢 Short, friendly sentences |
-| 📁 **My project** | Whenever you work inside that project's folder | 🟣 This project uses Convex |
+| 🎨 **Design** | colours, layout, fonts, buttons, icons… | 🟢 Soft shadows · 🔴 Max two fonts |
+| 💻 **Coding** | code, bugs, errors, tests, functions… | 🔵 Small functions · 🔴 No `any` types |
+| 🧩 **Coding + Design** | components, screens, forms, React, CSS… | 🔵 One component per file |
+| 🗄️ **Backend** | APIs, databases, login, servers… | 🟣 We use Postgres |
+| ✍️ **Writing** | emails, docs, READMEs, copy… | 🟢 Short, friendly sentences |
 
-**Example:** you ask a helper to *"redesign the pricing buttons"*.
-It opens 📌 **General** and 🎨 **Design**. The other pages stay closed,
-but the helper knows they exist and can open one if it needs to.
+You can also make your own chapters, and pin one to a project folder so it opens whenever you work there.
+
+### 🧩 Chapters inside chapters
+
+**Coding + Design** *includes* the Design and Coding chapters. So when it opens, all three open together.
+It also opens by itself when a task needs **both** design and code.
+
+Here's what opens for some real tasks:
+
+| You ask a helper to… | Chapters it gets |
+|---|---|
+| *"make the pricing buttons look nicer"* | 📌 General · 🎨 Design |
+| *"fix the crash in the payment function"* | 📌 General · 💻 Coding |
+| *"build the signup form component in React"* | 📌 General · 🎨 Design · 💻 Coding · 🧩 Coding + Design |
+| *"add an API endpoint for invoices"* | 📌 General · 🗄️ Backend · 💻 Coding |
+| *"write the launch email"* | 📌 General · ✍️ Writing |
+
+Chapters that stay closed aren't hidden. The helper is told they exist and can open one if it needs it.
 
 > [!NOTE]
-> You don't have to make pages first. Say *"save this on the writing page"*
-> and the page is made for you.
+> You don't have to make chapters first. Say *"save this on the writing page"*
+> and the chapter is made for you.
 
 ---
 
@@ -172,13 +220,20 @@ It only runs on your computer. Nobody else can see it.
 | `samebook page add writing --about "Emails and docs"` | Make a new page |
 | `samebook page pin moduos ~/code/moduos` | Open this page whenever you work in that folder |
 | `samebook page edit design --always` | Open this page in every task |
+| `samebook page add frontend --includes design,coding` | Make a chapter that includes others |
+| `samebook page include writing design` | Opening Writing now also opens Design |
 | `samebook page rm writing` | Tear out a page (its notes move to General) |
 
 **Other**
 
 | Command | What it does |
 |---|---|
+| `samebook starter` | Add the ready-made chapters |
+| `samebook doctor` | Check that everything is plugged in and working |
 | `samebook open --topic "landing page"` | See exactly what a helper would see for that task |
+| `samebook backups` | List the daily backups |
+| `samebook backups restore 2026-12-19` | Put your book back to how it was that day |
+| `samebook update` | Get the newest Samebook |
 | `samebook ui` | Open your book in the browser |
 | `samebook connect all` | Plug into your AI helpers |
 | `samebook disconnect all` | Unplug from your AI helpers |
@@ -251,7 +306,8 @@ From then on, changes are shared on their own. Run `samebook sync` to share righ
 - ✅ Your book lives **on your computer** (`~/.samebook`), not on someone else's server.
 - ✅ Nothing is shared unless **you** turn on sharing, and then only to **your own** private repository.
 - ✅ Before Samebook changes any AI helper's settings file, it saves a backup copy next to it (`.samebook-backup`).
-- ✅ AI helpers are told **never** to save passwords, keys or personal details.
+- ✅ Anything that looks like a **password, key or token is refused**. It can't be saved, even by mistake.
+- ✅ Your book is **backed up every day** (the last 14 days are kept). Run `samebook backups` to see them.
 
 ---
 
@@ -288,7 +344,13 @@ Yes. Everything runs on your computer. Internet is only needed if you turn on sh
 <details>
 <summary><b>What if a helper forgets to check the book?</b></summary>
 <br>
-<code>samebook connect all</code> adds a short reminder to each helper's own instructions so it checks the book at the start of every task. If one still misses something, just say <i>"check my Samebook"</i>.
+It can't really forget: the app itself hands over your book through hooks, before the AI even starts thinking. As extra backup there's also a short reminder in each helper's instructions. If something still seems off, run <code>samebook doctor</code>.
+</details>
+
+<details>
+<summary><b>I deleted something by mistake!</b></summary>
+<br>
+Forgotten notes can be brought back with <code>samebook restore &lt;id&gt;</code> (run <code>samebook list --all</code> to find it). For bigger accidents, <code>samebook backups restore &lt;date&gt;</code> puts the whole book back to how it was that day.
 </details>
 
 <details>
@@ -307,10 +369,13 @@ Run <code>samebook where</code> to see the file.
 <br>
 
 Samebook is written in **TypeScript** and runs on **Bun** (no build step).
-Your book is a small SQLite database. AI helpers talk to it through an
-[MCP](https://modelcontextprotocol.io) server (`samebook serve`) with these tools:
-`samebook_recall`, `samebook_remember`, `samebook_pages`, `samebook_page`,
-`samebook_update`, `samebook_forget`, `samebook_history`.
+Your book is a small SQLite database. AI helpers reach it two ways:
+
+- **Hooks** (`samebook hook <app>`): the app runs it when a chat starts and on each message,
+  and it prints the right pages in that app's format. It never blocks a chat: on any error it prints nothing.
+- **An [MCP](https://modelcontextprotocol.io) server** (`samebook serve`) with tools to read and write:
+  `samebook_recall`, `samebook_remember`, `samebook_pages`, `samebook_page`,
+  `samebook_update`, `samebook_forget`, `samebook_history`.
 
 ```bash
 bun install
@@ -323,7 +388,9 @@ bun link          # use your local copy as the `samebook` command
 | `src/types.ts` | Shared types (pages, notes) |
 | `src/store.ts` | The book: pages, notes, which pages to open, clashes, history, merging |
 | `src/server.ts` | The MCP server AI helpers talk to |
-| `src/connect.ts` | Plugging into Claude Code, Codex, Cursor and Gemini |
+| `src/hooks.ts` | What the hooks hand to the AI (and never repeating it) |
+| `src/starter.ts` | The ready-made chapters |
+| `src/connect.ts` | Plugging the MCP server, hooks and reminders into Claude Code, Codex, Cursor and Gemini |
 | `src/sync.ts` | Sharing through git |
 | `src/importer.ts` | Reading old rule files |
 | `src/ui.ts` + `src/ui.html` | The browser page |

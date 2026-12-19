@@ -10,7 +10,7 @@ import { VERSION } from './version.ts';
 
 const INSTRUCTIONS = `Samebook is the user's one shared book of likes, rules and design decisions. All of their AI helpers use it, so what one helper learns, the others follow too.
 
-The book has pages. "General" is always open. Topic pages (like "design" or "backend") open when the task is about them. A page can also be pinned to a project folder.
+The book has pages (chapters). "General" is always open. Topic pages (like "design" or "coding") open when the task is about them. A page can include other pages ("frontend" includes design and coding), and can be pinned to a project folder.
 
 - At the START of every task, call samebook_recall with "folder" (the project folder) and "topic" (a few words about the task). Follow what it returns: the user's saved rules beat your own defaults. If a closed page looks relevant, open it with "pages".
 - When the user states a LASTING preference, rule or decision ("always...", "never...", "I prefer...", "we chose X over Y because..."), save it with samebook_remember: once, short, in the user's own words, on the page it belongs to (see samebook_pages). Use "general" if it applies to everything.
@@ -77,7 +77,7 @@ export async function serve(): Promise<void> {
 
   server.registerTool('samebook_page', {
     title: 'Make or change a page',
-    description: 'Make a new page, or change one: its title, what it is about, when it opens, or pin it to a folder. Only when the user asks or agrees.',
+    description: 'Make a new page, or change one: its title, what it is about, when it opens, which other pages it includes, or pin it to a folder. Only when the user asks or agrees.',
     inputSchema: {
       name: z.string().describe('Page name, e.g. "design"'),
       title: z.string().optional(),
@@ -85,15 +85,20 @@ export async function serve(): Promise<void> {
       opens: z.enum(OPENS).optional().describe('"always" = open in every task; "topic" = only when the task is about it'),
       pin_folder: z.string().optional().describe('Absolute folder path where this page should always open'),
       unpin_folder: z.string().optional(),
+      include: z.string().optional().describe('Another page that should open whenever this one opens, e.g. "design"'),
+      exclude: z.string().optional().describe('Stop including this page'),
     },
-  }, async ({ name, title, about, opens, pin_folder, unpin_folder }) => {
+  }, async ({ name, title, about, opens, pin_folder, unpin_folder, include, exclude }) => {
     try {
       const existing = store.page(name);
-      const p = existing
+      let p = existing
         ? store.updatePage(name, { title, about, opens, addFolder: pin_folder, removeFolder: unpin_folder })
-        : store.addPage({ name, title, about, opens, folders: pin_folder ? [pin_folder] : [] });
+        : store.addPage({ name, title, about, opens, folders: pin_folder ? [pin_folder] : [], includes: include ? [include] : [] });
+      if (existing && include) p = store.updatePage(name, { addInclude: include });
+      if (exclude) p = store.updatePage(name, { removeInclude: exclude });
       changed();
       return text(`${existing ? 'Updated' : 'Made'} page "${p.name}" (${p.opens === 'always' ? 'always open' : 'opens by topic'}` +
+        `${p.includes.length ? `, includes ${p.includes.join(' + ')}` : ''}` +
         `${p.folders.length ? `, pinned to ${p.folders.join(', ')}` : ''}).`);
     } catch (e) { return fail(e); }
   });

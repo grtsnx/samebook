@@ -142,7 +142,9 @@ function grouped(list, showPage) {
 function renderPage() {
   const p = page();
   const list = notes.filter((n) => n.page === p.name);
-  return `<div class="head"><h2>${esc(p.title)}</h2><p>${esc(p.about || (p.opens === 'always' ? 'Open in every task.' : 'Opens when a task is about this.'))}</p></div>
+  const parts = p.includes.map((n) => pages.find((x) => x.name === n)).filter(Boolean);
+  const included = parts.length ? `<p>Opening this page also opens: ${parts.map((x) => `<a href="#page=${esc(x.name)}" data-act="page" data-name="${esc(x.name)}">${esc(x.title)}</a>`).join(', ')}.</p>` : '';
+  return `<div class="head"><h2>${esc(p.title)}</h2><p>${esc(p.about || (p.opens === 'always' ? 'Open in every task.' : 'Opens when a task is about this.'))}</p>${included}</div>
     <div class="settings">
       <label class="toggle">Opens:
         <select data-act="opens" aria-label="When this page opens" ${p.name === 'general' ? 'disabled' : ''}>
@@ -150,7 +152,9 @@ function renderPage() {
           <option value="topic" ${p.opens === 'topic' ? 'selected' : ''}>when the task is about it</option>
         </select></label>
       ${p.folders.map((f) => `<span class="pill">opens in ${esc(f)} <button class="link" data-act="unpin" data-folder="${esc(f)}" aria-label="Unpin">×</button></span>`).join('')}
+      ${p.includes.map((n) => `<span class="pill">includes ${esc(pages.find((x) => x.name === n)?.title || n)} <button class="link" data-act="exclude" data-name="${esc(n)}" aria-label="Stop including">×</button></span>`).join('')}
       <button class="link" data-act="pin">+ pin to a folder</button>
+      <button class="link" data-act="include">+ include a page</button>
       <button class="link" data-act="edit-page">rename / describe</button>
       ${p.name !== 'general' ? '<button class="link" data-act="remove-page">tear out page</button>' : ''}
       <label class="toggle" style="margin-left:auto"><input type="checkbox" data-act="forgotten" ${showForgotten ? 'checked' : ''}> show forgotten</label>
@@ -203,6 +207,12 @@ const act = {
     const folder = prompt('Full folder path where this page should always open (e.g. /Users/you/code/my-app):'); if (!folder) return;
     await api('PATCH', '/pages/' + encodeURIComponent(page().name), { addFolder: folder }); await load();
   },
+  'include': async () => {
+    const others = pages.filter((x) => x.name !== page().name && !page().includes.includes(x.name)).map((x) => x.name);
+    const name = prompt(`Which page should open together with this one?\n(${others.join(', ')})`); if (!name) return;
+    await api('PATCH', '/pages/' + encodeURIComponent(page().name), { addInclude: name }); await load();
+  },
+  'exclude': async (el) => { await api('PATCH', '/pages/' + encodeURIComponent(page().name), { removeInclude: el.dataset.name }); await load(); },
   'unpin': async (el) => { await api('PATCH', '/pages/' + encodeURIComponent(page().name), { removeFolder: el.dataset.folder }); await load(); },
   'forget': async (el) => { await api('DELETE', '/notes/' + el.dataset.id); warn(''); await load(); },
   'restore': async (el) => { await api('POST', `/notes/${el.dataset.id}/restore`); await load(); },

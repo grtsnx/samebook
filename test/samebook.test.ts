@@ -256,3 +256,150 @@ test('ui: pages and notes work with the token; other sites and hosts refused', a
     server.close();
   }
 });
+
+// ---------------------------------------------------------------------------------
+// Chapters that include other chapters, starter chapters, secrets, backups
+// ---------------------------------------------------------------------------------
+test('includes: a combined chapter opens its parts, and opens when a task needs all parts', async () => {
+  const s = openStore(tmp());
+  const { addStarterPages } = await import('../src/starter.ts');
+  expect(addStarterPages(s).map((p) => p.name)).toEqual(['design', 'coding', 'frontend', 'backend', 'writing']);
+  expect(addStarterPages(s)).toEqual([]); // running twice adds nothing
+  s.add({ page: 'design', text: 'Rounded corners' });
+  s.add({ page: 'coding', text: 'Small functions' });
+  s.add({ page: 'frontend', text: 'One component per file' });
+
+  const names = (topic: string): string[] => s.open({ topic }).pages.map((p) => p.page.name).sort();
+  expect(names('make the buttons prettier')).toEqual(['design', 'general']);
+  expect(names('fix the login bug')).toEqual(['backend', 'coding', 'general']); // login -> backend, which includes coding
+  expect(names('build a signup form component')).toEqual(['coding', 'design', 'frontend', 'general']);
+  // design + coding both needed -> the combined chapter opens too
+  const both = s.open({ topic: 'refactor the colors code' });
+  expect(both.pages.map((p) => p.page.name).sort()).toEqual(['coding', 'design', 'frontend', 'general']);
+  expect(both.pages.find((p) => p.page.name === 'frontend')?.why).toBe('the task needs Design and Coding');
+
+  s.updatePage('writing', { addInclude: 'design' });
+  expect(names('write the launch email')).toEqual(['design', 'general', 'writing']);
+  expect(() => s.updatePage('writing', { addInclude: 'writing' })).toThrow();
+  s.removePage('design');
+  expect(s.page('frontend')?.includes).toEqual(['coding']);
+});
+
+test('secrets: notes that look like keys or passwords are refused', () => {
+  const s = openStore(tmp());
+  expect(() => s.add({ text: 'api_key: sk-abc123def456ghi789' })).toThrow(/never saves/);
+  expect(() => s.add({ text: 'Deploy token = ghp_abcdefghijklmnopqrstuvwxyz123456' })).toThrow();
+  expect(() => s.add({ text: 'Use the staging db', why: 'password: hunter2hunter2' })).toThrow();
+  const ok = s.add({ text: 'Never commit API keys or tokens' }).note; // talking about keys is fine
+  expect(() => s.update(ok.id, { why: 'secret=abc' })).toThrow();
+});
+
+test('backups: one copy a day, and it opens as a working book', async () => {
+  const home = tmp();
+  const s = openStore(home);
+  s.add({ text: 'Use Tailwind' });
+  const { listBackups, backupsDir } = await import('../src/store.ts');
+  openStore(home); // second open the same day makes no extra copy
+  expect(listBackups(home).length).toBe(1);
+  const copy = openStore(join(backupsDir(home), '..', 'backups-check'));
+  expect(copy.list().length).toBe(0);
+  const restored = new (await import('node:sqlite')).DatabaseSync(join(backupsDir(home), listBackups(home)[0]!));
+  expect((restored.prepare('SELECT count(*) AS n FROM pages').get() as { n: number }).n).toBe(1);
+});
+
+// ---------------------------------------------------------------------------------
+// Hooks
+// ---------------------------------------------------------------------------------
+test('hooks: start hands over General + folder pages, messages add only new pages', async () => {
+  const { contextFor } = await import('../src/hooks.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const s = openStore();
+    expect(contextFor(s, { hook_event_name: 'SessionStart', session_id: 'empty' })).toContain('is empty so far');
+    s.add({ kind: 'avoid', text: 'No purple gradients' });
+    s.addPage({ name: 'design', about: 'colors and buttons' });
+    s.add({ page: 'design', text: 'Rounded corners' });
+    s.addPage({ name: 'moduos', folders: ['/code/moduos'] });
+    s.add({ page: 'moduos', kind: 'decision', text: 'Uses Convex' });
+
+    const start = contextFor(s, { hook_event_name: 'SessionStart', session_id: 'a', cwd: '/code/moduos' });
+    expect(start).toContain('No purple gradients');
+    expect(start).toContain('Uses Convex');
+    expect(start).not.toContain('Rounded corners');
+    expect(start).toContain('- design (colors and buttons)');
+
+    // same chat, a message about buttons: only Design is new
+    const msg = contextFor(s, { hook_event_name: 'UserPromptSubmit', session_id: 'a', cwd: '/code/moduos', prompt: 'make the buttons blue' });
+    expect(msg).toContain('Rounded corners');
+    expect(msg).not.toContain('No purple gradients');
+    // asking again changes nothing
+    expect(contextFor(s, { hook_event_name: 'UserPromptSubmit', session_id: 'a', cwd: '/code/moduos', prompt: 'buttons again' })).toBe('');
+    // another helper saves something: it shows up on the next message
+    s.add({ text: 'Always write TypeScript' });
+    const after = contextFor(s, { hook_event_name: 'BeforeAgent', session_id: 'a', cwd: '/code/moduos', prompt: 'ok next' });
+    expect(after).toContain('Always write TypeScript');
+    // a different chat starts fresh
+    expect(contextFor(s, { hook_event_name: 'sessionStart', conversation_id: 'b', workspace_roots: ['/x'] })).toContain('Always write TypeScript');
+  } finally {
+    process.env.SAMEBOOK_HOME = prev;
+  }
+});
+
+test('hooks: each app gets its own output shape, and bad input never breaks a chat', () => {
+  const home = tmp();
+  const env = { ...process.env, SAMEBOOK_HOME: home };
+  openStore(home).add({ kind: 'avoid', text: 'No purple gradients' });
+  const run = (app: string, input: string): string =>
+    execFileSync(process.execPath, [BIN, 'hook', app], { env, input }).toString().trim();
+
+  const claude = JSON.parse(run('claude', JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'c1', cwd: '/tmp' })));
+  expect(claude.hookSpecificOutput.hookEventName).toBe('SessionStart');
+  expect(claude.hookSpecificOutput.additionalContext).toContain('No purple gradients');
+  const codex = JSON.parse(run('codex', JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'x1', cwd: '/tmp', prompt: 'hi' })));
+  expect(codex.hookSpecificOutput.additionalContext).toContain('No purple gradients');
+  const gemini = JSON.parse(run('gemini', JSON.stringify({ hook_event_name: 'BeforeAgent', session_id: 'g1', cwd: '/tmp', prompt: 'hi' })));
+  expect(gemini.hookSpecificOutput.hookEventName).toBe('BeforeAgent');
+  const cursor = JSON.parse(run('cursor', JSON.stringify({ hook_event_name: 'sessionStart', conversation_id: 'k1', workspace_roots: ['/tmp'] })));
+  expect(cursor.additional_context).toContain('No purple gradients');
+
+  // nothing new: Claude/Codex print nothing, Gemini/Cursor print empty JSON
+  expect(run('claude', JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'c1', cwd: '/tmp', prompt: 'hi' }))).toBe('');
+  expect(run('gemini', JSON.stringify({ hook_event_name: 'BeforeAgent', session_id: 'g1', cwd: '/tmp', prompt: 'hi' }))).toBe('{}');
+  // broken input: still exits 0
+  expect(run('claude', 'not json at all')).toBe('');
+  expect(run('cursor', '{{{')).toBe('{}');
+});
+
+test('hooks: fast enough to run on every message', () => {
+  const home = tmp();
+  const s = openStore(home);
+  for (let i = 0; i < 300; i++) s.add({ page: ['general', 'design', 'coding'][i % 3], text: `Preference number ${i}` });
+  const env = { ...process.env, SAMEBOOK_HOME: home };
+  const t = performance.now();
+  for (let i = 0; i < 5; i++) {
+    execFileSync(process.execPath, [BIN, 'hook', 'claude'], { env,
+      input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: `p${i}`, cwd: '/tmp', prompt: 'design the coding page' }) });
+  }
+  expect((performance.now() - t) / 5).toBeLessThan(500);
+});
+
+test('connect: hook settings are added once, removed cleanly, and leave other hooks alone', async () => {
+  const c = await import('../src/connect.ts');
+  const theirs = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] }, model: 'x' };
+  const cmd = '"/bin/bun" "/x/bin/samebook.ts" hook claude';
+  const once = c.withJsonHooks(theirs, ['SessionStart', 'UserPromptSubmit'], cmd, { timeout: 10 });
+  expect(c.withJsonHooks(once, ['SessionStart', 'UserPromptSubmit'], cmd, { timeout: 10 })).toEqual(once);
+  expect(Object.keys(once.hooks as object).sort()).toEqual(['SessionStart', 'Stop', 'UserPromptSubmit']);
+  expect(c.withoutJsonHooks(once)).toEqual(theirs);
+
+  const cur = c.withCursorHooks({ version: 1, hooks: { afterFileEdit: [{ command: './fmt.sh' }] } }, '"/b" "/x/samebook.ts" hook cursor');
+  expect((cur.hooks as Record<string, unknown[]>).sessionStart?.length).toBe(1);
+  expect(c.withoutCursorHooks(cur)).toEqual({ version: 1, hooks: { afterFileEdit: [{ command: './fmt.sh' }] } });
+
+  const toml = 'model = "x"\n\n[features]\nfoo = true\n';
+  const withH = c.withTomlHooks(toml, '"/b" "/x/samebook.ts" hook codex');
+  expect(c.withTomlHooks(withH, '"/b" "/x/samebook.ts" hook codex')).toBe(withH);
+  expect(withH).toContain('[[hooks.UserPromptSubmit.hooks]]');
+  expect(c.withoutTomlHooks(withH)).toBe(toml);
+});
