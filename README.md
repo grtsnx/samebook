@@ -14,11 +14,12 @@ every other helper follows it too. You don't copy any .md files between them.
 
 ## Setup
 
-    npm install -g --allow-git=all github:grtsnx/samebook
-    samebook connect all
+Needs [Bun](https://bun.sh) 1.2 or newer.
 
-(`--allow-git=all` is needed on npm 12+, which blocks installs from git by default.
-On older npm you can leave it out.)      # plugs into Claude Code, Codex, Cursor, Gemini (backs up their settings)
+    bun install -g github:grtsnx/samebook
+    samebook connect all      # plugs into Claude Code, Codex, Cursor, Gemini (backs up their settings)
+
+Then restart any AI helper that is open.
 
 ## Use
 
@@ -38,4 +39,3 @@ Kinds: `rule` (always do), `like` (taste), `avoid` (never do), `decision` (choic
     samebook disconnect all
 
 Each settings file also has a `.samebook-backup` copy next to it.
-Needs Node 22.13 or newer.

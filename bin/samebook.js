@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // The `samebook` command you type in the terminal.
 import { parseArgs } from 'node:util';
 import { join } from 'node:path';

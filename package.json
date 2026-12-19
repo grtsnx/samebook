@@ -7,10 +7,10 @@
     "samebook": "bin/samebook.js"
   },
   "engines": {
-    "node": ">=22.13"
+    "bun": ">=1.2"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "bun test"
   },
   "license": "MIT",
   "dependencies": {
