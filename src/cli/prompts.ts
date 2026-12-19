@@ -1,7 +1,7 @@
 // The questions Samebook asks when you leave something out (only in a real terminal).
 import * as p from '@clack/prompts';
 import { guessKind, type ImportedRule } from '../importer.ts';
-import { DEFAULT_PAGE, pageName, type Store } from '../store.ts';
+import { DEFAULT_PAGE, guessPage, pageName, type Store } from '../store.ts';
 import { KINDS, type Kind, type NewNote, type NewPage, type Note, type NoteChanges } from '../types.ts';
 import { c, dim, dot, fit, KIND_HINT, KIND_WORD } from './style.ts';
 
@@ -16,11 +16,6 @@ export function orQuit<T>(value: T, message = 'Nothing changed.'): Exclude<T, sy
 const kindOptions = (): { value: Kind; label: string; hint: string }[] =>
   KINDS.map((k) => ({ value: k, label: `${dot(k)} ${KIND_WORD[k][0]!.toUpperCase()}${KIND_WORD[k].slice(1)}`, hint: KIND_HINT[k] }));
 
-/** The chapter a note most likely belongs in: the best topic match, else General. */
-function guessChapter(store: Store, text: string): string {
-  const opened = store.open({ topic: text }).pages.filter((x) => x.page.opens !== 'always' && x.why.startsWith('the task is about'));
-  return opened[0]?.page.name ?? DEFAULT_PAGE;
-}
 
 async function askChapterName(store: Store, message: string, initial: string): Promise<string> {
   const choice = orQuit(await p.select({
@@ -47,7 +42,7 @@ export async function askNote(store: Store, given: Partial<NewNote>): Promise<Ne
     validate: (v) => (v?.trim() ? undefined : 'Type something to remember'),
   })).trim();
   const kind = given.kind ?? orQuit(await p.select({ message: 'What kind of note is it?', initialValue: guessKind(text), options: kindOptions() }));
-  const page = given.page ?? await askChapterName(store, 'Which chapter?', guessChapter(store, text));
+  const page = given.page ?? await askChapterName(store, 'Which chapter?', guessPage(store, text));
   const why = given.why ?? (orQuit(await p.text({ message: `Why? ${dim('(optional, press Enter to skip)')}`, placeholder: 'helps helpers apply it well', defaultValue: '' })).trim() || undefined);
   return { text, kind, page, why };
 }

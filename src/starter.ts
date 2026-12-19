@@ -7,7 +7,7 @@ export const STARTER_PAGES: NewPage[] = [
   {
     name: 'design',
     title: 'Design',
-    about: 'Look and feel: colors, layout, spacing, typography, fonts, buttons, icons, UI, UX, styling, animation, branding, mockups',
+    about: 'Look and feel: colors, colours, gradients, shadows, themes, dark mode, layout, spacing, typography, fonts, buttons, icons, UI, UX, styling, animation, branding, logos, mockups',
   },
   {
     name: 'coding',
@@ -33,6 +33,11 @@ export const STARTER_PAGES: NewPage[] = [
   },
 ];
 
+/** Starter descriptions from earlier versions, upgraded when `samebook starter` runs again. */
+const OLD_ABOUTS: Record<string, string[]> = {
+  design: ['Look and feel: colors, layout, spacing, typography, fonts, buttons, icons, UI, UX, styling, animation, branding, mockups'],
+};
+
 /** Add any starter chapters the book doesn't have yet. Returns the ones added. */
 export function addStarterPages(store: Store): Page[] {
   const added: Page[] = [];
@@ -41,10 +46,11 @@ export function addStarterPages(store: Store): Page[] {
     added.push(store.addPage(p));
   }
   // A chapter made earlier as a plain page (e.g. "design" made by a note) keeps its notes;
-  // only give it a description if it has none yet.
+  // only give it a description if it has none yet, or still has an older starter one.
   for (const p of STARTER_PAGES) {
     const existing = store.page(p.name);
-    if (existing && !existing.about && p.about) store.updatePage(p.name, { about: p.about });
+    const outdated = existing?.about && OLD_ABOUTS[p.name]?.includes(existing.about);
+    if (existing && (!existing.about || outdated) && p.about) store.updatePage(p.name, { about: p.about });
   }
   return added;
 }

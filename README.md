@@ -150,16 +150,21 @@ The quickest way to save something is to say what kind of note it is:
 
 ```bash
 samebook avoid "purple gradients" -w "looks generic"
-samebook like "soft shadows on cards" -p design
-samebook rule "small functions, early returns" -p coding
-samebook decide "we use Postgres" -p backend
+samebook like "soft shadows on cards"
+samebook rule "small functions, early returns"
+samebook decide "we use Postgres for the database"
 ```
+
+Samebook picks the chapter from your words, so those land in Design, Design, Coding and Backend.
+If it guesses wrong, or you want to choose, add `-p <chapter>`.
 
 Or just type `samebook add` and it walks you through it. It guesses the kind and the chapter
 from what you wrote, so most of the time you only press Enter.
 
 You never need to copy an id. `samebook edit` and `samebook rm` show a list you can search
-and pick from. And if you mistype something, it'll suggest what you probably meant.
+and pick from, and when you do type an id, the first few letters are enough. Forgot something
+by mistake? `samebook undo` brings it straight back. And if you mistype a command, it'll
+suggest what you probably meant.
 
 ```bash
 samebook list            # your whole book
@@ -180,12 +185,13 @@ The browser view (the screenshot at the top) is handy for tidying up lots of not
 
 ```bash
 samebook add [text] [-p chapter] [-k kind] [-w why]   # asks for whatever you leave out
-samebook avoid | like | rule | decide <text> [-p chapter]
+samebook avoid | like | rule | decide <text> [-p chapter]   # picks the chapter if you don't
 samebook list [chapter] [--all]          # --all includes forgotten notes
 samebook find <words>
 samebook edit [id]                       # pick from a list if you leave out the id
 samebook rm [id]                         # forget (can be undone)
-samebook restore [id]
+samebook undo                            # bring back the last note you forgot
+samebook restore [id]                    # bring back any forgotten note
 samebook history [id]
 samebook open [task words]
 samebook ui
@@ -293,7 +299,7 @@ Run `samebook doctor` first. If everything shows a tick, tell the helper to "che
 Each app also gets a short reminder in its instructions file as a backup.
 
 **I deleted something by accident.**
-Run `samebook list --all` to find it, then `samebook restore <id>`. For bigger accidents there's
+Run `samebook undo`. For something forgotten a while ago, `samebook restore` lets you pick it. For bigger accidents there's
 `samebook backups restore <date>`.
 
 ## How it's built

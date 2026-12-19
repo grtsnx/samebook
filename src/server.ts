@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { openStore, formatCompact, formatSimilar, formatHistory, formatPages } from './store.ts';
+import { openStore, formatCompact, formatSimilar, formatHistory, formatPages, guessPage } from './store.ts';
 import { sync, syncSoon, isSyncSetUp } from './sync.ts';
 import { KINDS, OPENS, errorMessage } from './types.ts';
 import { VERSION } from './version.ts';
@@ -41,13 +41,13 @@ export async function serve(): Promise<void> {
     inputSchema: {
       kind,
       text: z.string().min(1),
-      page: z.string().optional().describe('chapter, e.g. design (default general; made if new)'),
+      page: z.string().optional().describe('chapter, e.g. design (default: best match, else general; made if new)'),
       why: z.string().optional(),
       replaces: z.string().optional().describe('id of a note this replaces'),
     },
   }, async (args) => {
     try {
-      const { note, existed, similar, replaced, newPage } = store.add({ ...args, source: who() });
+      const { note, existed, similar, replaced, newPage } = store.add({ ...args, page: args.page ?? guessPage(store, args.text), source: who() });
       if (existed) return text(`Already saved #${note.id}`);
       changed();
       return text(`Saved on ${note.page} #${note.id}` + (newPage ? ' (new chapter)' : '') +

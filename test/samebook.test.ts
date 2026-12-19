@@ -475,3 +475,26 @@ test('cli: quick saves, finding, friendly errors, help and the home screen', () 
   // json for scripts
   expect(JSON.parse(run('list', '--json').out).length).toBe(4);
 });
+
+test('cli: quick saves pick a chapter, short ids work, undo brings back the last forgotten note', () => {
+  const home = tmp();
+  const run = (...args: string[]): { out: string; err: string; code: number } => {
+    const r = Bun.spawnSync([process.execPath, BIN, ...args], { env: { ...process.env, SAMEBOOK_HOME: home, NO_COLOR: '1' } });
+    return { out: r.stdout.toString(), err: r.stderr.toString(), code: r.exitCode ?? -1 };
+  };
+  run('starter');
+  expect(run('avoid', 'purple gradients').out).toMatch(/Saved to Design[\s\S]*picked Design from your words/);
+  expect(run('decide', 'we use Postgres for the database').out).toContain('Saved to Backend');
+  expect(run('rule', 'always answer in English').out).toContain('Saved to General');
+  expect(run('like', 'soft shadows', '-p', 'general').out).toContain('Saved to General');
+
+  const notes: { id: string; text: string }[] = JSON.parse(run('list', '--json').out);
+  const purple = notes.find((n) => n.text === 'purple gradients')!;
+  expect(run('rm', purple.id.slice(0, 4)).out).toContain('Forgot');
+  expect(run('list').out).not.toContain('purple gradients');
+  expect(run('undo').out).toContain('Brought back');
+  expect(run('list').out).toContain('purple gradients');
+  expect(run('undo').out).toContain('Nothing to undo');
+  // hints name the command you used
+  expect(run('history').err).toContain('samebook history 3f9');
+});

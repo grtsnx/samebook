@@ -475,6 +475,21 @@ const pageLine = (p: Page): string =>
   `${p.folders.length ? ` [opens in ${p.folders.join(', ')}]` : ''}`;
 
 /** What a helper sees when it opens the book. */
+/** The chapter a new note most likely belongs in: the best topic match, else General. */
+export function guessPage(store: Store, text: string): string {
+  const hit = store.open({ topic: text }).pages.find((x) => x.page.opens !== 'always' && x.why.startsWith('the task is about'));
+  return hit?.page.name ?? DEFAULT_PAGE;
+}
+
+/** Find a note by its id or the start of it. Returns undefined if none or more than one match. */
+export function findNote(store: Store, raw: string): { note?: Note; matches: Note[] } {
+  const id = raw.replace(/^#/, '').toLowerCase();
+  const exact = store.get(id);
+  if (exact) return { note: exact, matches: [exact] };
+  const matches = id.length >= 2 ? store.list({ inactive: true }).filter((n) => n.id.startsWith(id)) : [];
+  return { note: matches.length === 1 ? matches[0] : undefined, matches };
+}
+
 export function formatOpened(book: OpenedBook): string {
   const out = ["# The user's Samebook: their likes, rules and decisions", ''];
   const withNotes = book.pages.filter((p) => p.notes.length);

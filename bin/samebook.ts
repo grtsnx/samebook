@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  openStore, formatHistory, samebookHome, pageName, backupsDir, listBackups, DEFAULT_PAGE, type Store,
+  openStore, formatHistory, samebookHome, pageName, guessPage, findNote, backupsDir, listBackups, DEFAULT_PAGE, type Store,
 } from '../src/store.ts';
 import { KINDS, isKind, errorMessage, type Kind, type NoteChanges, type Page, type Similar } from '../src/types.ts';
 import { VERSION } from '../src/version.ts';
@@ -99,13 +99,17 @@ function chapterArg(store: Store, raw: string | undefined, { mustExist = true } 
 }
 
 /** A note id the user typed, or a pick from a list when none was given. */
-async function noteArg(ctx: Ctx, message: string, { inactive = false } = {}): Promise<string> {
-  const id = ctx.args[0]?.replace(/^#/, '');
-  if (id) {
-    if (!ctx.store.get(id)) fail(`No note with id ${id}. Find it with ${cmd('samebook list')} or ${cmd('samebook find <words>')}`);
-    return id;
+async function noteArg(ctx: Ctx, message: string, { inactive = false, verb = 'edit' } = {}): Promise<string> {
+  const raw = ctx.args[0];
+  if (raw) {
+    const { note, matches } = findNote(ctx.store, raw);
+    if (note) return note.id;
+    if (matches.length > 1) {
+      return fail(`More than one note starts with ${raw}:\n${matches.slice(0, 5).map((n) => noteLine(n)).join('\n')}\nType a few more letters of the id.`);
+    }
+    return fail(`No note with id ${raw.replace(/^#/, '')}. Find it with ${cmd('samebook list')} or ${cmd('samebook find <words>')}`);
   }
-  if (!interactive()) fail(`Which note? Give its id, e.g. ${cmd('samebook rm 3f9a1c')}`);
+  if (!interactive()) fail(`Which note? Give its id (the first few letters are enough), e.g. ${cmd(`samebook ${verb} 3f9`)}`);
   const { pickNote } = await import('../src/cli/prompts.ts');
   return (await pickNote(ctx.store, message, { inactive })).id;
 }
@@ -140,6 +144,7 @@ async function saveNote(ctx: Ctx, kindGiven: Kind | undefined, quick = false): P
   let text = args.join(' ').trim();
   let kind = kindGiven;
   let page = o.here ? herePage(store).name : ctx.chapter;
+  let guessed = false;
   let why = o.why;
   // Ask for whatever is missing: always the text; the kind and chapter too when using plain `add`.
   const missing = !text || (!quick && (!kind || !page));
@@ -149,11 +154,13 @@ async function saveNote(ctx: Ctx, kindGiven: Kind | undefined, quick = false): P
   } else if (!text) {
     fail(`What should be saved? e.g. ${cmd('samebook add "No purple gradients" -k avoid')}`);
   }
-  const r = store.add({ page: page ?? DEFAULT_PAGE, kind: kind ?? 'rule', text, why, tags: o.tags, source: 'terminal', replaces: o.replaces });
+  if (!page) { page = guessPage(store, text); guessed = page !== DEFAULT_PAGE; }
+  const r = store.add({ page, kind: kind ?? 'rule', text, why, tags: o.tags, source: 'terminal', replaces: o.replaces });
   if (r.existed) return print(dim(`Already saved: ${r.note.text} #${r.note.id}`));
   const chapter = store.page(r.note.page)?.title ?? r.note.page;
   if (r.newPage) print(dim(`Made a new chapter, ${chapter}. It opens when a task is about it.`));
   print(ok(`Saved to ${title(chapter)}  ${dot(r.note.kind)} ${r.note.text} ${dim(`#${r.note.id}`)}`));
+  if (guessed) print(dim(`  picked ${chapter} from your words. Wrong chapter? samebook edit ${r.note.id} -p <chapter>`));
   if (r.replaced) print(dim(`  replaces: ${r.replaced.text}`));
   const warn = clashText(r.similar);
   if (warn) print(warn);
@@ -188,7 +195,7 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
   },
   ...QUICK.map((q): Command => ({
     names: q.names, group: 'Everyday', usage: `samebook ${q.verb} <text> [-p chapter] [-w why]`, summary: q.summary,
-    details: `Saves straight to General unless you add -p <chapter>. Example: samebook ${q.verb} "…" -p design`,
+    details: `Picks the chapter from your words (General if nothing fits). Choose it yourself with -p. Example: samebook ${q.verb} "…" -p design`,
     run: (ctx) => saveNote(ctx, q.kind, true),
   })),
   {
@@ -215,7 +222,7 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
     summary: 'change a note (pick it from a list if you leave out the id)',
     async run(ctx) {
       const { o, store, kind } = ctx;
-      const id = await noteArg(ctx, 'Which note do you want to change?');
+      const id = await noteArg(ctx, 'Which note do you want to change?', { verb: 'edit' });
       let changes: NoteChanges = { text: o.text, kind, page: ctx.chapter, why: o.why, tags: o.tags };
       if (Object.values(changes).every((v) => v === undefined)) {
         if (!interactive()) fail(`What should change? e.g. ${cmd(`samebook edit ${id} --text "new wording"`)}`);
@@ -231,26 +238,37 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
     names: ['rm', 'forget', 'remove', 'delete'], group: 'Everyday', usage: 'samebook rm [id]',
     summary: 'forget a note (you can bring it back)',
     async run(ctx) {
-      const id = await noteArg(ctx, 'Which note should be forgotten?');
+      const id = await noteArg(ctx, 'Which note should be forgotten?', { verb: 'rm' });
       const n = ctx.store.remove(id);
       print(ok(`Forgot  ${dot(n.kind)} ${n.text}`));
-      print(dim(`  changed your mind? samebook restore ${n.id}`));
+      print(dim(`  changed your mind? samebook undo`));
       await shareChange(ctx.store);
     },
   },
   {
-    names: ['restore', 'undo', 'unforget'], group: 'Everyday', usage: 'samebook restore [id]', summary: 'bring a forgotten note back',
+    names: ['restore', 'unforget'], group: 'Everyday', usage: 'samebook restore [id]', summary: 'bring a forgotten note back',
     async run(ctx) {
-      const id = await noteArg(ctx, 'Which note should come back?', { inactive: true });
+      const id = await noteArg(ctx, 'Which note should come back?', { inactive: true, verb: 'restore' });
       const n = ctx.store.restore(id);
       print(ok(`Brought back  ${dot(n.kind)} ${n.text}`));
       await shareChange(ctx.store);
     },
   },
   {
+    names: ['undo'], group: 'Everyday', usage: 'samebook undo', summary: 'bring back the note you forgot last',
+    async run({ store }) {
+      const last = store.list({ inactive: true }).filter((n) => n.deleted_at && !n.superseded_by)
+        .sort((a, b) => (b.deleted_at ?? '').localeCompare(a.deleted_at ?? ''))[0];
+      if (!last) return print(dim('Nothing to undo. No notes have been forgotten.'));
+      const n = store.restore(last.id);
+      print(ok(`Brought back  ${dot(n.kind)} ${n.text}`) + dim(`  (${store.page(n.page)?.title ?? n.page})`));
+      await shareChange(store);
+    },
+  },
+  {
     names: ['history'], group: 'Everyday', usage: 'samebook history [id]', summary: 'every change made to a note',
     async run(ctx) {
-      const id = await noteArg(ctx, 'History of which note?');
+      const id = await noteArg(ctx, 'History of which note?', { verb: 'history' });
       print(formatHistory(ctx.store.get(id)!));
     },
   },
