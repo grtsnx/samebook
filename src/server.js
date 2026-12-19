@@ -1,0 +1,78 @@
+// The "plug" (MCP server) that every AI helper connects to.
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { openStore, formatMemories, KINDS } from './store.js';
+
+const INSTRUCTIONS = `Samebook is the user's one shared memory of likes, rules and design decisions. All of their AI helpers use it, so what one helper learns, the others follow too.
+
+- At the START of every task, call samebook_recall (pass the project folder as "project"). Follow what it returns: the user's saved rules beat your own defaults.
+- When the user states a LASTING preference, rule or decision ("always...", "never...", "I prefer...", "we chose X over Y because..."), save it with samebook_remember: once, short, in the user's own words. Pass "project" only if it applies to this project alone.
+- Do NOT save one-off task details, secrets, keys or personal data.
+- If the user now says something that clashes with a saved memory, ask them which one wins, then use samebook_update or samebook_forget.`;
+
+const text = (t) => ({ content: [{ type: 'text', text: t }] });
+const fail = (e) => ({ content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true });
+
+export async function serve() {
+  const store = openStore();
+  const server = new McpServer({ name: 'samebook', version: '0.1.0' }, { instructions: INSTRUCTIONS });
+  const who = () => server.server.getClientVersion()?.name;
+
+  server.registerTool('samebook_recall', {
+    title: 'Recall saved likes and rules',
+    description: "Get the user's saved likes, rules, things to avoid and past decisions. Call this at the start of every task and follow the results.",
+    inputSchema: {
+      project: z.string().optional().describe('Absolute path of the current project folder. Adds rules saved for this project.'),
+      topic: z.string().optional().describe('Optional words to narrow the results, like "colors buttons". Leave out to get everything.'),
+    },
+    annotations: { readOnlyHint: true },
+  }, async ({ project, topic }) => {
+    try { return text(formatMemories(store.list({ project: project ?? null, query: topic }))); }
+    catch (e) { return fail(e); }
+  });
+
+  server.registerTool('samebook_remember', {
+    title: 'Remember a like, rule or decision',
+    description: 'Save a lasting preference so every AI helper follows it from now on. Keep it short and in the user\'s words. Never save secrets.',
+    inputSchema: {
+      kind: z.enum(KINDS).describe('rule = always do; like = taste/style; avoid = never do; decision = a choice already made'),
+      text: z.string().min(1).describe('The memory, e.g. "Use Tailwind, not plain CSS"'),
+      why: z.string().optional().describe('The reason, if the user gave one'),
+      tags: z.array(z.string()).optional().describe('Short topic words, e.g. ["ui", "colors"]'),
+      project: z.string().optional().describe('Absolute project folder path, ONLY if this applies to one project. Leave out for everywhere.'),
+    },
+  }, async (args) => {
+    try {
+      const { memory, existed } = store.add({ ...args, source: who() });
+      return text(existed ? `Already saved (id ${memory.id}).` : `Saved (id ${memory.id}): ${memory.text}`);
+    } catch (e) { return fail(e); }
+  });
+
+  server.registerTool('samebook_update', {
+    title: 'Change a saved memory',
+    description: 'Change a saved like, rule or decision (use the id from samebook_recall). Only do this when the user asks or agrees.',
+    inputSchema: {
+      id: z.string(),
+      text: z.string().optional(),
+      kind: z.enum(KINDS).optional(),
+      why: z.string().optional(),
+      tags: z.array(z.string()).optional(),
+    },
+  }, async ({ id, ...fields }) => {
+    try { const m = store.update(id, fields); return text(`Updated (id ${m.id}): ${m.text}`); }
+    catch (e) { return fail(e); }
+  });
+
+  server.registerTool('samebook_forget', {
+    title: 'Forget a saved memory',
+    description: 'Delete a saved like, rule or decision (use the id from samebook_recall). Only do this when the user asks or agrees.',
+    inputSchema: { id: z.string() },
+    annotations: { destructiveHint: true },
+  }, async ({ id }) => {
+    try { const m = store.remove(id); return text(`Forgot: ${m.text}`); }
+    catch (e) { return fail(e); }
+  });
+
+  await server.connect(new StdioServerTransport());
+}

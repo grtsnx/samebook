@@ -1,0 +1,35 @@
+{
+  "name": "samebook",
+  "version": "0.1.0",
+  "description": "One shared memory of your likes, rules and design decisions for all your AI helpers.",
+  "type": "module",
+  "bin": {
+    "samebook": "bin/samebook.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/grtsnx/samebook.git"
+  },
+  "homepage": "https://github.com/grtsnx/samebook",
+  "keywords": [
+    "mcp",
+    "ai",
+    "agents",
+    "claude",
+    "cursor",
+    "codex",
+    "memory",
+    "preferences"
+  ]
+}
