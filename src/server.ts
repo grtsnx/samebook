@@ -4,12 +4,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { openStore, formatCompact, formatSimilar, formatHistory, formatPages, guessPage } from './store.ts';
+import { openStore, formatCompact, formatSimilar, formatHistory, formatPages, guessPage, DEFAULT_PAGE } from './store.ts';
 import { sync, syncSoon, isSyncSetUp } from './sync.ts';
 import { KINDS, OPENS, errorMessage } from './types.ts';
 import { VERSION } from './version.ts';
 
-const INSTRUCTIONS = `Samebook is the user's book of likes and rules, shared by all their AI helpers, split into chapters (general, design, coding...). The relevant chapters are usually given to you automatically; if not, call samebook_recall. Save lasting preferences the user states with samebook_remember. If it reports a clash, ask the user which wins. Never save secrets.`;
+const INSTRUCTIONS = `Samebook is the user's book of likes and rules, shared by all their AI helpers, split into chapters (general, design, coding...). The relevant chapters are usually given to you automatically; if not, call samebook_recall. Save lasting preferences the user states with samebook_remember. If it reports a clash, ask the user which wins. When unsure (is it lasting or just for this task? which chapter? what does a vague rule mean?), ask the user one short question before saving. Never save secrets.`;
 
 const text = (t: string): CallToolResult => ({ content: [{ type: 'text', text: t }] });
 const fail = (e: unknown): CallToolResult => ({ content: [{ type: 'text', text: `Error: ${errorMessage(e)}` }], isError: true });
@@ -47,11 +47,14 @@ export async function serve(): Promise<void> {
     },
   }, async (args) => {
     try {
-      const { note, existed, similar, replaced, newPage } = store.add({ ...args, page: args.page ?? guessPage(store, args.text), source: who() });
+      const page = args.page ?? guessPage(store, args.text);
+      const { note, existed, similar, replaced, newPage } = store.add({ ...args, page, source: who() });
       if (existed) return text(`Already saved #${note.id}`);
       changed();
       return text(`Saved on ${note.page} #${note.id}` + (newPage ? ' (new chapter)' : '') +
-        (replaced ? `, replacing #${replaced.id}` : '') + formatSimilar(similar));
+        (replaced ? `, replacing #${replaced.id}` : '') + formatSimilar(similar) +
+        (!args.page && page === DEFAULT_PAGE && store.pages().length > 1
+          ? '\nNo chapter matched, so it went to general. If it may belong in another chapter, ask the user and move it with samebook_note.' : ''));
     } catch (e) { return fail(e); }
   });
 

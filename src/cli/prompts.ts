@@ -17,7 +17,7 @@ const kindOptions = (): { value: Kind; label: string; hint: string }[] =>
   KINDS.map((k) => ({ value: k, label: `${dot(k)} ${KIND_WORD[k][0]!.toUpperCase()}${KIND_WORD[k].slice(1)}`, hint: KIND_HINT[k] }));
 
 
-async function askChapterName(store: Store, message: string, initial: string): Promise<string> {
+export async function askChapterName(store: Store, message: string, initial: string): Promise<string> {
   const choice = orQuit(await p.select({
     message,
     initialValue: store.page(initial) ? initial : DEFAULT_PAGE,
@@ -45,6 +45,20 @@ export async function askNote(store: Store, given: Partial<NewNote>): Promise<Ne
   const page = given.page ?? await askChapterName(store, 'Which chapter?', guessPage(store, text));
   const why = given.why ?? (orQuit(await p.text({ message: `Why? ${dim('(optional, press Enter to skip)')}`, placeholder: 'helps helpers apply it well', defaultValue: '' })).trim() || undefined);
   return { text, kind, page, why };
+}
+
+/** A new note looks like it repeats or clashes with an old one: ask which wins. */
+export async function askClash(newNote: Note, old: Note): Promise<'new' | 'both' | 'old'> {
+  p.log.warn(`This may clash with something you saved before:\n${dot(old.kind)} ${old.text}`);
+  return orQuit(await p.select({
+    message: 'Which one should your AI helpers follow?',
+    initialValue: 'new' as const,
+    options: [
+      { value: 'new' as const, label: `The new one`, hint: `forget "${fit(old.text, 40)}"` },
+      { value: 'both' as const, label: 'Keep both', hint: 'they don’t really clash' },
+      { value: 'old' as const, label: 'The old one', hint: `don’t keep "${fit(newNote.text, 40)}"` },
+    ],
+  }), 'Kept both.');
 }
 
 /** Pick a note from a searchable list. */

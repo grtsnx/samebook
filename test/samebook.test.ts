@@ -202,6 +202,10 @@ test('mcp: helpers share the book through 4 small tools', async () => {
 
     const clash = await cursor.callTool({ name: 'samebook_remember', arguments: { kind: 'like', text: 'Use purple gradients on cards' } });
     expect(textOf(clash)).toContain('looks like the opposite');
+    // no chapter given: it picks the best match, and asks the helper to check with the user when none fits
+    expect(textOf(clash)).toContain('No chapter matched');
+    expect(claude.getInstructions()).toContain('ask the user one short question');
+    expect(textOf(await claude.callTool({ name: 'samebook_remember', arguments: { kind: 'like', text: 'Bigger buttons' } }))).toMatch(/^Saved on design #\w{6}$/);
 
     const id = styling.match(/Soft shadows on cards #(\w+)/)?.[1] ?? '';
     expect(textOf(await cursor.callTool({ name: 'samebook_note', arguments: { id, action: 'update', page: 'general' } }))).toContain('(general)');
@@ -497,4 +501,18 @@ test('cli: quick saves pick a chapter, short ids work, undo brings back the last
   expect(run('undo').out).toContain('Nothing to undo');
   // hints name the command you used
   expect(run('history').err).toContain('samebook history 3f9');
+});
+
+test('cli: tab completion suggests commands, chapters and notes', () => {
+  const home = tmp();
+  const run = (...args: string[]): string =>
+    Bun.spawnSync([process.execPath, BIN, ...args], { env: { ...process.env, SAMEBOOK_HOME: home, NO_COLOR: '1' } }).stdout.toString();
+  run('starter');
+  run('avoid', 'purple gradients');
+  expect(run('__complete', 'li')).toContain('list:');
+  expect(run('__complete', 'list', 'des')).toBe('design:Design\n');
+  expect(run('__complete', 'rm', '')).toMatch(/^\w{6}:avoid · purple gradients$/m);
+  expect(run('__complete', 'chapter', 'incl')).toContain('include:');
+  expect(run('__complete', 'add', 'x', '-p', 'cod')).toBe('coding:Coding\n');
+  expect(run('completion', 'zsh')).toContain('compdef _samebook samebook');
 });

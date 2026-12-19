@@ -8,13 +8,14 @@ import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { errorMessage } from './types.ts';
+import { bad, c, dim, ok, skip } from './cli/style.ts';
 import type { HookApp } from './hooks.ts';
 
 export const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'samebook.ts');
 // Full paths, so apps opened from the Dock (which don't see your shell PATH) still find it.
 const CMD = { command: process.execPath, args: [BIN, 'serve'] };
 const NAME = 'samebook';
-const OLD_NAMES = ['samebook', 'samepage']; // earlier names of this project, cleaned up on connect
+const OLD_NAMES = ['samepage']; // earlier names of this project, cleaned up on connect
 const home = homedir();
 
 export const hookCommand = (app: HookApp): string => `${JSON.stringify(process.execPath)} ${JSON.stringify(BIN)} hook ${app}`;
@@ -265,30 +266,32 @@ const cursor = jsonApp('cursor', join(home, '.cursor', 'mcp.json'), null, cursor
   (cfg) => ((cfg.hooks as Record<string, CursorHook[]> | undefined)?.sessionStart ?? []).some((h) => isOurHook(h.command)));
 
 export const TOOLS: Record<string, Tool> = { claude, codex, cursor, gemini };
+export const LABELS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini' };
 
 export function run(action: Action, names: string[]): void {
   const picked = !names.length || names.includes('all') ? Object.keys(TOOLS) : names;
   for (const n of picked) {
     const tool = TOOLS[n];
-    if (!tool) { console.log(`  ? ${n}: unknown (choose from ${Object.keys(TOOLS).join(', ')})`); continue; }
-    if (!tool.found()) { console.log(`  - ${n}: not installed, skipped`); continue; }
+    const label = (LABELS[n] ?? n).padEnd(12);
+    if (!tool) { console.log(`  ${bad(`${n}: not one I know. Choose from ${Object.keys(TOOLS).join(', ')}`)}`); continue; }
+    if (!tool.found()) { console.log(`  ${skip(`${label}not installed`)}`); continue; }
     try {
       tool[action]();
       console.log(action === 'connect'
-        ? `  ✓ ${n}: plug + hooks (${tool.hooksWhere})${tool.nudgeFile ? ` + reminder (${tool.nudgeFile.replace(home, '~')})` : ''}`
-        : `  ✓ ${n}: unplugged`);
+        ? `  ${ok(`${c.bold(label)}${['plug', 'hooks', tool.nudgeFile ? 'reminder' : ''].filter(Boolean).join(dim(' · '))}`)}  ${dim(tool.hooksWhere)}`
+        : `  ${ok(`${c.bold(label)}unplugged`)}`);
     } catch (e) {
-      console.log(`  ✗ ${n}: ${errorMessage(e)}`);
+      console.log(`  ${bad(`${c.bold(label)}${errorMessage(e)}`)}`);
     }
   }
   if (action !== 'connect') return;
   if (picked.includes('codex') && TOOLS.codex?.found()) {
-    console.log('\n  Codex: the first time you open Codex it will ask you to review the new hooks. Approve them');
-    console.log('  (or type /hooks inside Codex). Until then Codex still uses the plug and the reminder.');
+    console.log(`\n  ${c.yellow('Codex:')} the first time you open Codex it will ask you to review the new hooks. Approve them`);
+    console.log(dim('  (or type /hooks inside Codex). Until then Codex still uses the plug and the reminder.'));
   }
   if (picked.includes('cursor') && TOOLS.cursor?.found()) {
-    console.log('\n  Cursor: hooks hand over your book when a chat starts. For best results also paste this into');
-    console.log('  Cursor > Settings > Rules > User Rules:');
+    console.log(`\n  ${c.cyan('Cursor:')} hooks hand over your book when a chat starts. For best results also paste this into`);
+    console.log(`  ${c.bold('Cursor > Settings > Rules > User Rules')}:`);
     console.log('  "Follow my saved rules from Samebook (call samebook_recall with the folder and topic at the start of a task). Save lasting preferences I state with samebook_remember."');
   }
 }

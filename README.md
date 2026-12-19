@@ -82,6 +82,8 @@ When you say something you'll want next time too, it gets written down:
 
 From then on, every helper follows it. If you change your mind later ("actually, purple is fine"),
 the helper will notice that it clashes with what you said before, and ask you which one wins.
+And when something isn't clear (is this a lasting rule or just for today? which chapter does it
+belong in?), the helper asks you a quick question instead of guessing.
 
 You also don't need to remind anyone to check the book. Samebook hooks into each app, so the
 app hands the right parts of the book to the AI before it starts thinking. That takes about
@@ -156,7 +158,8 @@ samebook decide "we use Postgres for the database"
 ```
 
 Samebook picks the chapter from your words, so those land in Design, Design, Coding and Backend.
-If it guesses wrong, or you want to choose, add `-p <chapter>`.
+If nothing fits, it asks you. To choose yourself, add `-p <chapter>`. And if a new note clashes
+with an old one, it asks which one your helpers should follow.
 
 Or just type `samebook add` and it walks you through it. It guesses the kind and the chapter
 from what you wrote, so most of the time you only press Enter.
@@ -172,6 +175,13 @@ samebook list design     # one chapter
 samebook find buttons    # search everything
 samebook open "build the signup form"   # what an AI helper would get for that task
 samebook ui              # the same book, in your browser
+```
+
+Want the Tab key to fill in commands, chapter names and notes? Run this once, then open a new
+terminal window:
+
+```bash
+samebook completion install
 ```
 
 The browser view (the screenshot at the top) is handy for tidying up lots of notes at once.
@@ -220,6 +230,7 @@ samebook backups restore 2026-12-19
 samebook sync setup <private repo>
 samebook update
 samebook connect all | disconnect all
+samebook completion install   # press Tab to fill in commands, chapters and notes
 samebook help [command]
 ```
 

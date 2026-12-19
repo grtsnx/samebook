@@ -6,12 +6,12 @@ import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  openStore, formatHistory, samebookHome, pageName, guessPage, findNote, backupsDir, listBackups, DEFAULT_PAGE, type Store,
+  openStore, samebookHome, pageName, guessPage, findNote, backupsDir, listBackups, DEFAULT_PAGE, type Store,
 } from '../src/store.ts';
 import { KINDS, isKind, errorMessage, type Kind, type NoteChanges, type Page, type Similar } from '../src/types.ts';
 import { VERSION } from '../src/version.ts';
 import { c, cmd, dim, dot, interactive, ok, bad, skip, title, KIND_WORD } from '../src/cli/style.ts';
-import { renderChapters, renderHome, renderNotes, renderOpened, noteLine, type HelperState } from '../src/cli/render.ts';
+import { renderChapters, renderHistory, renderHome, renderNotes, renderOpened, noteLine, type HelperState } from '../src/cli/render.ts';
 
 // ---- options --------------------------------------------------------------------
 const options = {
@@ -154,7 +154,15 @@ async function saveNote(ctx: Ctx, kindGiven: Kind | undefined, quick = false): P
   } else if (!text) {
     fail(`What should be saved? e.g. ${cmd('samebook add "No purple gradients" -k avoid')}`);
   }
-  if (!page) { page = guessPage(store, text); guessed = page !== DEFAULT_PAGE; }
+  if (!page) {
+    page = guessPage(store, text);
+    guessed = page !== DEFAULT_PAGE;
+    // Nothing matched: in a terminal, ask rather than quietly using General.
+    if (!guessed && interactive() && !o.yes && store.pages().length > 1) {
+      const { askChapterName } = await import('../src/cli/prompts.ts');
+      page = pageName(await askChapterName(store, 'Which chapter does it belong in?', DEFAULT_PAGE));
+    }
+  }
   const r = store.add({ page, kind: kind ?? 'rule', text, why, tags: o.tags, source: 'terminal', replaces: o.replaces });
   if (r.existed) return print(dim(`Already saved: ${r.note.text} #${r.note.id}`));
   const chapter = store.page(r.note.page)?.title ?? r.note.page;
@@ -162,8 +170,16 @@ async function saveNote(ctx: Ctx, kindGiven: Kind | undefined, quick = false): P
   print(ok(`Saved to ${title(chapter)}  ${dot(r.note.kind)} ${r.note.text} ${dim(`#${r.note.id}`)}`));
   if (guessed) print(dim(`  picked ${chapter} from your words. Wrong chapter? samebook edit ${r.note.id} -p <chapter>`));
   if (r.replaced) print(dim(`  replaces: ${r.replaced.text}`));
-  const warn = clashText(r.similar);
-  if (warn) print(warn);
+  if (r.similar.length && interactive() && !o.yes) {
+    const { askClash } = await import('../src/cli/prompts.ts');
+    const old = r.similar[0]!.note;
+    const pick = await askClash(r.note, old);
+    if (pick === 'new') { store.remove(old.id); print(ok(`Forgot the old one  ${dot(old.kind)} ${old.text}`)); }
+    if (pick === 'old') { store.remove(r.note.id); print(ok(`Kept the old one. The new note was not kept.`)); }
+  } else {
+    const warn = clashText(r.similar);
+    if (warn) print(warn);
+  }
   await shareChange(store);
 }
 
@@ -269,7 +285,7 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
     names: ['history'], group: 'Everyday', usage: 'samebook history [id]', summary: 'every change made to a note',
     async run(ctx) {
       const id = await noteArg(ctx, 'History of which note?', { verb: 'history' });
-      print(formatHistory(ctx.store.get(id)!));
+      print(renderHistory(ctx.store.get(id)!, ctx.store.pages()));
     },
   },
   {
@@ -434,6 +450,10 @@ samebook chapter rm <name> [--move-to general]   its notes move to General`,
         s.turnOffSync();
         print(ok('Sharing is off. Your book is still on this computer.'));
       } else {
+        if (!s.isSyncSetUp()) {
+          print(`Sharing is ${dim('off')}. Your book is only on this computer.`);
+          return print(`Turn it on with a ${c.bold('private')} git repo: ${cmd('samebook sync setup https://github.com/you/my-samebook.git')}`);
+        }
         const r = await s.sync(store);
         print(ok(`Synced. ${r.pulled.added} new, ${r.pulled.changed} changed${r.pushed ? '; yours were sent' : ''}.`));
       }
@@ -480,6 +500,26 @@ samebook chapter rm <name> [--move-to general]   its notes move to General`,
     run() { print(join(samebookHome(), 'samebook.db')); },
   },
   {
+    names: ['completion'], group: 'Setup and care', usage: 'samebook completion [install | zsh | bash | fish]',
+    summary: 'press Tab to fill in commands, chapters and notes',
+    details: `samebook completion install    set it up for your shell (zsh, bash or fish)
+samebook completion zsh        print the script, if you'd rather add it yourself`,
+    async run({ args }) {
+      const { SHELLS, script, detectShell, install } = await import('../src/cli/complete.ts');
+      const want = args[0];
+      if (want && (SHELLS as readonly string[]).includes(want)) return void process.stdout.write(script(want as (typeof SHELLS)[number]));
+      const shell = detectShell();
+      if (want === 'install') {
+        if (!shell) fail(`I can set up zsh, bash or fish. Your shell is ${process.env.SHELL ?? 'unknown'}.`);
+        const r = install(shell!);
+        print(ok(r.added ? `Tab completion is set up for ${shell}` : `Tab completion was already set up for ${shell}`) + dim(`  · ${r.rc.replace(process.env.HOME ?? '', '~')}`));
+        return print(dim(`  Open a new terminal window, then try: samebook <Tab>`));
+      }
+      if (want) fail(`Pick one of: install, ${SHELLS.join(', ')}`);
+      print(`Turn on tab completion with: ${cmd('samebook completion install')}${shell ? dim(`  (for ${shell})`) : ''}`);
+    },
+  },
+  {
     names: ['help'], group: 'Hidden', usage: 'samebook help [command]', summary: 'help',
     run({ args }) { print(args[0] ? commandHelp(args[0]) : mainHelp()); },
   },
@@ -508,8 +548,14 @@ function commandHelp(name: string): string {
   const x = find(name);
   if (!x) return `No command called "${name}".\n${mainHelp()}`;
   const aliases = x.names.slice(1);
+  // In the details, colour example commands and fade the notes beside them.
+  const detail = (l: string): string => {
+    const m = /^(\s*)(samebook .*?)(\s{2,}.*)?$/.exec(l);
+    if (m) return `  ${m[1]}${cmd(m[2]!)}${m[3] ? dim(m[3]) : ''}`;
+    return `  ${l.replace(/^([A-Z][a-z ]+:)/, (h) => title(h))}`;
+  };
   return ['', `  ${cmd(x.usage)}`, '', `  ${x.summary}${aliases.length ? dim(`  (also: ${aliases.join(', ')})`) : ''}`,
-    ...(x.details ? ['', ...x.details.split('\n').map((l) => `  ${l}`)] : []), ''].join('\n');
+    ...(x.details ? ['', ...x.details.split('\n').map(detail)] : []), ''].join('\n');
 }
 
 /** Check everything and say, in plain words, what to fix. */
@@ -558,6 +604,12 @@ async function main(): Promise<void> {
 
   // Machine-facing commands: no parsing, no store opened up front.
   if (first === 'serve') return (await import('../src/server.ts')).serve();
+  if (first === '__complete') {
+    const { complete } = await import('../src/cli/complete.ts');
+    let store: Store | undefined;
+    try { print(complete(rest, COMMANDS, () => (store ??= openStore())).join('\n')); } catch { /* never break the shell */ }
+    return;
+  }
   if (first === 'hook') {
     const { runHook, isHookApp } = await import('../src/hooks.ts');
     return runHook(isHookApp(rest[0]) ? rest[0] : 'claude');
