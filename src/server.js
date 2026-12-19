@@ -2,24 +2,27 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { openStore, formatMemories, KINDS } from './store.js';
+import { openStore, formatMemories, formatSimilar, formatHistory, KINDS } from './store.js';
+import { sync, syncSoon, isSyncSetUp } from './sync.js';
+import { VERSION } from './version.js';
 
-const INSTRUCTIONS = `Samebook is the user's one shared memory of likes, rules and design decisions. All of their AI helpers use it, so what one helper learns, the others follow too.
+const INSTRUCTIONS = `Samepage is the user's one shared notebook of likes, rules and design decisions. All of their AI helpers use it, so what one helper learns, the others follow too.
 
-- At the START of every task, call samebook_recall (pass the project folder as "project"). Follow what it returns: the user's saved rules beat your own defaults.
-- When the user states a LASTING preference, rule or decision ("always...", "never...", "I prefer...", "we chose X over Y because..."), save it with samebook_remember: once, short, in the user's own words. Pass "project" only if it applies to this project alone.
-- Do NOT save one-off task details, secrets, keys or personal data.
-- If the user now says something that clashes with a saved memory, ask them which one wins, then use samebook_update or samebook_forget.`;
+- At the START of every task, call samepage_recall (pass the project folder as "project"). Follow what it returns: the user's saved rules beat your own defaults.
+- When the user states a LASTING preference, rule or decision ("always...", "never...", "I prefer...", "we chose X over Y because..."), save it with samepage_remember: once, short, in the user's own words. Pass "project" only if it applies to this project alone.
+- If samepage_remember warns about a clash, ask the user which one wins. If the new one wins, save it again with "replaces" set to the old id.
+- Do NOT save one-off task details, secrets, keys or personal data.`;
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (e) => ({ content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true });
 
 export async function serve() {
   const store = openStore();
-  const server = new McpServer({ name: 'samebook', version: '0.1.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'samepage', version: VERSION }, { instructions: INSTRUCTIONS });
   const who = () => server.server.getClientVersion()?.name;
+  const changed = () => syncSoon(store);
 
-  server.registerTool('samebook_recall', {
+  server.registerTool('samepage_recall', {
     title: 'Recall saved likes and rules',
     description: "Get the user's saved likes, rules, things to avoid and past decisions. Call this at the start of every task and follow the results.",
     inputSchema: {
@@ -32,26 +35,30 @@ export async function serve() {
     catch (e) { return fail(e); }
   });
 
-  server.registerTool('samebook_remember', {
+  server.registerTool('samepage_remember', {
     title: 'Remember a like, rule or decision',
-    description: 'Save a lasting preference so every AI helper follows it from now on. Keep it short and in the user\'s words. Never save secrets.',
+    description: "Save a lasting preference so every AI helper follows it from now on. Keep it short and in the user's words. Never save secrets. Warns if it clashes with something already saved.",
     inputSchema: {
       kind: z.enum(KINDS).describe('rule = always do; like = taste/style; avoid = never do; decision = a choice already made'),
       text: z.string().min(1).describe('The memory, e.g. "Use Tailwind, not plain CSS"'),
       why: z.string().optional().describe('The reason, if the user gave one'),
       tags: z.array(z.string()).optional().describe('Short topic words, e.g. ["ui", "colors"]'),
       project: z.string().optional().describe('Absolute project folder path, ONLY if this applies to one project. Leave out for everywhere.'),
+      replaces: z.string().optional().describe('Id of an old memory this one replaces (the old one is kept in history).'),
     },
   }, async (args) => {
     try {
-      const { memory, existed } = store.add({ ...args, source: who() });
-      return text(existed ? `Already saved (id ${memory.id}).` : `Saved (id ${memory.id}): ${memory.text}`);
+      const { memory, existed, similar, replaced } = store.add({ ...args, source: who() });
+      if (existed) return text(`Already saved (id ${memory.id}).`);
+      changed();
+      return text(`Saved (id ${memory.id}): ${memory.text}` +
+        (replaced ? `\nIt replaces: ${replaced.text}` : '') + formatSimilar(similar));
     } catch (e) { return fail(e); }
   });
 
-  server.registerTool('samebook_update', {
+  server.registerTool('samepage_update', {
     title: 'Change a saved memory',
-    description: 'Change a saved like, rule or decision (use the id from samebook_recall). Only do this when the user asks or agrees.',
+    description: 'Change a saved like, rule or decision (use the id from samepage_recall). The old wording is kept in history. Only do this when the user asks or agrees.',
     inputSchema: {
       id: z.string(),
       text: z.string().optional(),
@@ -60,19 +67,31 @@ export async function serve() {
       tags: z.array(z.string()).optional(),
     },
   }, async ({ id, ...fields }) => {
-    try { const m = store.update(id, fields); return text(`Updated (id ${m.id}): ${m.text}`); }
+    try { const m = store.update(id, fields); changed(); return text(`Updated (id ${m.id}): ${m.text}`); }
     catch (e) { return fail(e); }
   });
 
-  server.registerTool('samebook_forget', {
+  server.registerTool('samepage_forget', {
     title: 'Forget a saved memory',
-    description: 'Delete a saved like, rule or decision (use the id from samebook_recall). Only do this when the user asks or agrees.',
+    description: 'Forget a saved like, rule or decision (use the id from samepage_recall). It stays in history and can be brought back. Only do this when the user asks or agrees.',
     inputSchema: { id: z.string() },
     annotations: { destructiveHint: true },
   }, async ({ id }) => {
-    try { const m = store.remove(id); return text(`Forgot: ${m.text}`); }
+    try { const m = store.remove(id); changed(); return text(`Forgot: ${m.text}`); }
     catch (e) { return fail(e); }
   });
 
+  server.registerTool('samepage_history', {
+    title: 'See how a memory changed',
+    description: 'Show the history of one saved memory: when it was saved, by which helper, and every change since.',
+    inputSchema: { id: z.string() },
+    annotations: { readOnlyHint: true },
+  }, async ({ id }) => {
+    const m = store.get(id);
+    return m ? text(formatHistory(m)) : fail(new Error(`no memory with id ${id}`));
+  });
+
   await server.connect(new StdioServerTransport());
+  // Get what other computers saved, without slowing down startup.
+  if (isSyncSetUp()) sync(store).catch(() => {});
 }
