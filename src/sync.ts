@@ -4,38 +4,46 @@ import { promisify } from 'node:util';
 import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { samepageHome } from './store.js';
+import { samepageHome, type Store } from './store.ts';
 
 const run = promisify(execFile);
 const FILE = 'memories.json';
-export const syncDir = () => join(samepageHome(), 'sync');
-export const isSyncSetUp = () => existsSync(join(syncDir(), '.git'));
+export const syncDir = (): string => join(samepageHome(), 'sync');
+export const isSyncSetUp = (): boolean => existsSync(join(syncDir(), '.git'));
 
-const git = (args, cwd = syncDir()) =>
-  run('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60_000 })
-    .then((r) => r.stdout.trim());
-const gitOk = (args) => git(args).then(() => true, () => false);
+export interface SyncResult {
+  pulled: { added: number; changed: number };
+  pushed: boolean;
+}
 
-export async function setupSync(url) {
-  if (isSyncSetUp()) throw new Error(`sync is already set up (${await git(['remote', 'get-url', 'origin'])}). Run "samepage sync off" first.`);
+const git = async (args: string[], cwd: string = syncDir()): Promise<string> => {
+  const r = await run('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60_000 });
+  return r.stdout.trim();
+};
+const gitOk = (args: string[]): Promise<boolean> => git(args).then(() => true, () => false);
+
+export async function setupSync(url: string): Promise<void> {
+  if (isSyncSetUp()) {
+    throw new Error(`sync is already set up (${await git(['remote', 'get-url', 'origin'])}). Run "samepage sync off" first.`);
+  }
   try {
     await git(['clone', '-q', url, syncDir()], samepageHome());
   } catch (e) {
     rmSync(syncDir(), { recursive: true, force: true });
-    throw new Error(`could not reach that repo: ${e.stderr?.trim() || e.message}`);
+    const detail = (e as { stderr?: string }).stderr?.trim() || (e instanceof Error ? e.message : String(e));
+    throw new Error(`could not reach that repo: ${detail}`);
   }
 }
 
-export function turnOffSync() {
+export function turnOffSync(): void {
   rmSync(syncDir(), { recursive: true, force: true });
 }
 
-// Pull what others saved, add what you saved, push. Safe to run any time.
-export async function sync(store) {
+/** Pull what others saved, add what you saved, push. Safe to run any time. */
+export async function sync(store: Store): Promise<SyncResult> {
   if (!isSyncSetUp()) throw new Error('sync is not set up. Run: samepage sync setup <private git repo url>');
   const file = join(syncDir(), FILE);
-  let pulled = { added: 0, changed: 0 };
-  let pushed = false;
+  const pulled = { added: 0, changed: 0 };
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     await git(['fetch', '-q', 'origin']).catch(() => {});
@@ -46,11 +54,13 @@ export async function sync(store) {
       await git(['reset', '-q', '--hard', `origin/${branch}`]);
     }
     if (existsSync(file)) {
-      const r = store.merge(JSON.parse(readFileSync(file, 'utf8') || '[]'));
-      pulled = { added: pulled.added + r.added, changed: pulled.changed + r.changed };
+      const incoming: unknown = JSON.parse(readFileSync(file, 'utf8') || '[]');
+      const r = store.merge(Array.isArray(incoming) ? incoming : []);
+      pulled.added += r.added;
+      pulled.changed += r.changed;
     }
     const next = JSON.stringify(store.all().sort((a, b) => a.id.localeCompare(b.id)), null, 2) + '\n';
-    if (existsSync(file) && readFileSync(file, 'utf8') === next) return { pulled, pushed };
+    if (existsSync(file) && readFileSync(file, 'utf8') === next) return { pulled, pushed: false };
 
     writeFileSync(file, next);
     await git(['add', FILE]);
@@ -65,9 +75,9 @@ export async function sync(store) {
   throw new Error('could not push after 3 tries (is the repo reachable and do you have write access?)');
 }
 
-// Fire-and-forget sync used after changes. Never throws, never blocks.
-let timer = null;
-export function syncSoon(store, delayMs = 3000) {
+let timer: ReturnType<typeof setTimeout> | undefined;
+/** Fire-and-forget sync used after changes. Never throws, never blocks. */
+export function syncSoon(store: Store, delayMs = 3000): void {
   if (!isSyncSetUp()) return;
   clearTimeout(timer);
   timer = setTimeout(() => { sync(store).catch(() => {}); }, delayMs);

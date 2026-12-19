@@ -83,8 +83,19 @@ forgotten everywhere. `samepage sync off` stops sharing.
 
 ## Develop
 
+Written in TypeScript. Bun runs it directly, so there is no build step.
+
     bun install
-    bun test
-    bun link      # use your local copy as the `samepage` command
+    bun run check     # type check (tsc) + tests
+    bun link          # use your local copy as the `samepage` command
+
+    src/types.ts      shared types
+    src/store.ts      the notebook (SQLite), clashes, history, merge
+    src/server.ts     the MCP plug
+    src/connect.ts    plugging into Claude Code, Codex, Cursor, Gemini
+    src/sync.ts       git sharing
+    src/importer.ts   reading old rule files
+    src/ui.ts         local web page (src/ui.html holds the page and its JavaScript)
+    bin/samepage.ts   the command
 
 MIT license.

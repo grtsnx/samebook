@@ -5,12 +5,15 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { openStore } from '../src/store.js';
-import { stripTomlBlock } from '../src/connect.js';
-import { parseRules, guessKind } from '../src/importer.js';
+import { openStore } from '../src/store.ts';
+import { stripTomlBlock } from '../src/connect.ts';
+import { parseRules, guessKind } from '../src/importer.ts';
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'samepage-test-'));
-const BIN = join(import.meta.dir, '..', 'bin', 'samepage.js');
+// The text an MCP tool sent back.
+const textOf = (r: Awaited<ReturnType<Client['callTool']>>): string =>
+  (r.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join('\n');
+const tmp = (): string => mkdtempSync(join(tmpdir(), 'samepage-test-'));
+const BIN = join(import.meta.dir, '..', 'bin', 'samepage.ts');
 
 test('store: add, dedupe, project scope, search', () => {
   const s = openStore(tmp());
@@ -40,9 +43,9 @@ test('history: edit, replace, forget, restore are all kept', () => {
   const a = s.add({ kind: 'rule', text: 'Use blue buttons' }).memory;
   s.update(a.id, { text: 'Use navy buttons' });
   const b = s.add({ kind: 'rule', text: 'Use green buttons', replaces: a.id });
-  expect(b.replaced.id).toBe(a.id);
+  expect(b.replaced?.id).toBe(a.id);
   expect(s.list().map((m) => m.text)).toEqual(['Use green buttons']);
-  const old = s.get(a.id);
+  const old = s.get(a.id)!;
   expect(old.superseded_by).toBe(b.memory.id);
   expect(old.history.map((h) => h.change)).toEqual(['edited', `replaced by ${b.memory.id}`]);
   expect(old.history[0].text).toBe('Use blue buttons');
@@ -104,7 +107,7 @@ test('toml: removes only the named block', () => {
 
 test('mcp: two different helpers share the same notebook, clashes are reported', async () => {
   const env = { ...process.env, SAMEPAGE_HOME: tmp() };
-  const connectAs = async (name) => {
+  const connectAs = async (name: string): Promise<Client> => {
     const c = new Client({ name, version: '1' });
     await c.connect(new StdioClientTransport({ command: process.execPath, args: [BIN, 'serve'], env, stderr: 'ignore' }));
     return c;
@@ -118,10 +121,10 @@ test('mcp: two different helpers share the same notebook, clashes are reported',
 
     await claude.callTool({ name: 'samepage_remember', arguments: { kind: 'avoid', text: 'No purple gradients', why: 'looks generic' } });
     const seen = await cursor.callTool({ name: 'samepage_recall', arguments: { project: '/tmp/x' } });
-    expect(seen.content[0].text).toContain('No purple gradients (why: looks generic)');
+    expect(textOf(seen)).toContain('No purple gradients (why: looks generic)');
 
     const clash = await cursor.callTool({ name: 'samepage_remember', arguments: { kind: 'like', text: 'Use purple gradients on cards' } });
-    expect(clash.content[0].text).toContain('looks like the opposite');
+    expect(textOf(clash)).toContain('looks like the opposite');
 
     const bad = await cursor.callTool({ name: 'samepage_forget', arguments: { id: 'zzzzzz' } });
     expect(bad.isError).toBe(true);
@@ -135,7 +138,7 @@ test('mcp: two different helpers share the same notebook, clashes are reported',
 test('sync: two computers share notes through a git repo', async () => {
   const remote = join(tmp(), 'notes.git');
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
-  const cli = (home, ...args) => execFileSync(process.execPath, [BIN, ...args],
+  const cli = (home: string, ...args: string[]): string => execFileSync(process.execPath, [BIN, ...args],
     { env: { ...process.env, SAMEPAGE_HOME: home, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).toString();
   const laptop = tmp(), desktop = tmp();
 
@@ -146,7 +149,7 @@ test('sync: two computers share notes through a git repo', async () => {
 
   // A change on the desktop is pushed straight away and reaches the laptop.
   cli(desktop, 'add', 'No purple gradients', '--kind', 'avoid');
-  const id = cli(laptop, 'list').match(/Use Tailwind\s+\{id: (\w+)\}/)[1];
+  const id = cli(laptop, 'list').match(/Use Tailwind\s+\{id: (\w+)\}/)?.[1] ?? '';
   cli(laptop, 'sync');
   expect(cli(laptop, 'list')).toContain('No purple gradients');
 
@@ -157,7 +160,7 @@ test('sync: two computers share notes through a git repo', async () => {
 }, 30_000);
 
 test('ui: works with the token, refuses other sites and wrong hosts', async () => {
-  const { startUi } = await import('../src/ui.js');
+  const { startUi } = await import('../src/ui.ts');
   const { server, url, token } = await startUi({ port: 0, open: false, store: openStore(tmp()) });
   try {
     const page = await (await fetch(url)).text();
@@ -178,10 +181,9 @@ test('connect: adds and removes the reminder block without touching other text',
   const home = tmp();
   const file = join(home, 'AGENTS.md');
   writeFileSync(file, '# Identity\n\nBe nice.\n');
-  const { NUDGE } = await import('../src/connect.js');
-  // reuse the same logic the tool uses
-  const add = (src) => (src.replace(/\n*<!-- samepage:start -->[\s\S]*?<!-- samepage:end -->\n*/g, '\n\n').trimEnd() + '\n\n' + NUDGE + '\n');
-  const once = add(readFileSync(file, 'utf8'));
-  expect(add(once)).toBe(once); // running twice doesn't duplicate
+  const { withNudge, withoutNudge } = await import('../src/connect.ts');
+  const once = withNudge(readFileSync(file, 'utf8'));
+  expect(withNudge(once)).toBe(once); // running twice doesn't duplicate
   expect(once.startsWith('# Identity\n\nBe nice.')).toBe(true);
+  expect(withoutNudge(once)).toBe('# Identity\n\nBe nice.\n');
 });

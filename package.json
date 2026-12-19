@@ -4,13 +4,15 @@
   "description": "One shared notebook of your likes, rules and design decisions for all your AI helpers.",
   "type": "module",
   "bin": {
-    "samepage": "bin/samepage.js"
+    "samepage": "bin/samepage.ts"
   },
   "engines": {
     "bun": ">=1.2"
   },
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "tsc --noEmit && bun test"
   },
   "license": "MIT",
   "dependencies": {
@@ -31,5 +33,9 @@
     "codex",
     "memory",
     "preferences"
-  ]
+  ],
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
 }

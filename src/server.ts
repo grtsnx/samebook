@@ -1,10 +1,12 @@
 // The "plug" (MCP server) that every AI helper connects to.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { openStore, formatMemories, formatSimilar, formatHistory, KINDS } from './store.js';
-import { sync, syncSoon, isSyncSetUp } from './sync.js';
-import { VERSION } from './version.js';
+import { openStore, formatMemories, formatSimilar, formatHistory } from './store.ts';
+import { sync, syncSoon, isSyncSetUp } from './sync.ts';
+import { KINDS, errorMessage } from './types.ts';
+import { VERSION } from './version.ts';
 
 const INSTRUCTIONS = `Samepage is the user's one shared notebook of likes, rules and design decisions. All of their AI helpers use it, so what one helper learns, the others follow too.
 
@@ -13,14 +15,15 @@ const INSTRUCTIONS = `Samepage is the user's one shared notebook of likes, rules
 - If samepage_remember warns about a clash, ask the user which one wins. If the new one wins, save it again with "replaces" set to the old id.
 - Do NOT save one-off task details, secrets, keys or personal data.`;
 
-const text = (t) => ({ content: [{ type: 'text', text: t }] });
-const fail = (e) => ({ content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true });
+const text = (t: string): CallToolResult => ({ content: [{ type: 'text', text: t }] });
+const fail = (e: unknown): CallToolResult => ({ content: [{ type: 'text', text: `Error: ${errorMessage(e)}` }], isError: true });
+const kind = z.enum(KINDS);
 
-export async function serve() {
+export async function serve(): Promise<void> {
   const store = openStore();
   const server = new McpServer({ name: 'samepage', version: VERSION }, { instructions: INSTRUCTIONS });
-  const who = () => server.server.getClientVersion()?.name;
-  const changed = () => syncSoon(store);
+  const who = (): string | undefined => server.server.getClientVersion()?.name;
+  const changed = (): void => syncSoon(store);
 
   server.registerTool('samepage_recall', {
     title: 'Recall saved likes and rules',
@@ -39,7 +42,7 @@ export async function serve() {
     title: 'Remember a like, rule or decision',
     description: "Save a lasting preference so every AI helper follows it from now on. Keep it short and in the user's words. Never save secrets. Warns if it clashes with something already saved.",
     inputSchema: {
-      kind: z.enum(KINDS).describe('rule = always do; like = taste/style; avoid = never do; decision = a choice already made'),
+      kind: kind.describe('rule = always do; like = taste/style; avoid = never do; decision = a choice already made'),
       text: z.string().min(1).describe('The memory, e.g. "Use Tailwind, not plain CSS"'),
       why: z.string().optional().describe('The reason, if the user gave one'),
       tags: z.array(z.string()).optional().describe('Short topic words, e.g. ["ui", "colors"]'),
@@ -62,7 +65,7 @@ export async function serve() {
     inputSchema: {
       id: z.string(),
       text: z.string().optional(),
-      kind: z.enum(KINDS).optional(),
+      kind: kind.optional(),
       why: z.string().optional(),
       tags: z.array(z.string()).optional(),
     },

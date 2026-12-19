@@ -2,8 +2,9 @@
 // The `samepage` command you type in the terminal.
 import { parseArgs } from 'node:util';
 import { join } from 'node:path';
-import { openStore, formatMemories, formatSimilar, formatHistory, samepageHome, KINDS } from '../src/store.js';
-import { VERSION } from '../src/version.js';
+import { openStore, formatMemories, formatSimilar, formatHistory, samepageHome, type Store } from '../src/store.ts';
+import { KINDS, isKind, errorMessage, type Kind } from '../src/types.ts';
+import { VERSION } from '../src/version.ts';
 
 const HELP = `samepage ${VERSION}: one shared notebook of your likes, rules and decisions for all your AI helpers
 
@@ -36,7 +37,7 @@ Other
   --here   only for the folder you are in right now (default: everywhere)
   kinds    rule = always do, like = taste/style, avoid = never do, decision = choice already made`;
 
-const opts = {
+const options = {
   kind: { type: 'string', short: 'k' },
   why: { type: 'string', short: 'w' },
   tags: { type: 'string', short: 't' },
@@ -49,50 +50,58 @@ const opts = {
   json: { type: 'boolean' },
   yes: { type: 'boolean', short: 'y' },
   help: { type: 'boolean', short: 'h' },
-};
+} as const;
 
-// After a change, share it if sync is on. Quietly skips if offline.
-async function shareChange(store) {
-  const { isSyncSetUp, sync } = await import('../src/sync.js');
+/** After a change, share it if sync is on. Quietly skips if offline. */
+async function shareChange(store: Store): Promise<void> {
+  const { isSyncSetUp, sync } = await import('../src/sync.ts');
   if (!isSyncSetUp()) return;
-  try { await sync(store); } catch (e) { console.log(`(not shared yet: ${e.message})`); }
+  try { await sync(store); } catch (e) { console.log(`(not shared yet: ${errorMessage(e)})`); }
 }
 
-async function main() {
+async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') return console.log(HELP);
   if (cmd === '--version' || cmd === '-v') return console.log(VERSION);
 
-  if (cmd === 'serve') return (await import('../src/server.js')).serve();
+  if (cmd === 'serve') return (await import('../src/server.ts')).serve();
   if (cmd === 'connect' || cmd === 'disconnect') {
     console.log(cmd === 'connect' ? 'Plugging Samepage into your AI helpers:' : 'Unplugging Samepage:');
-    (await import('../src/connect.js')).run(cmd, rest);
+    (await import('../src/connect.ts')).run(cmd, rest);
     if (cmd === 'connect') console.log('\nRestart any AI helper that is already open so it picks up Samepage.');
     return;
   }
 
-  const { values: o, positionals: args } = parseArgs({ args: rest, options: opts, allowPositionals: true });
-  if (o.kind && !KINDS.includes(o.kind)) throw new Error(`--kind must be one of: ${KINDS.join(', ')}`);
+  const { values: o, positionals: args } = parseArgs({ args: rest, options, allowPositionals: true });
+  let kind: Kind | undefined;
+  if (o.kind !== undefined) {
+    if (!isKind(o.kind)) throw new Error(`--kind must be one of: ${KINDS.join(', ')}`);
+    kind = o.kind;
+  }
   const store = openStore();
   const here = o.here ? process.cwd() : undefined;
-  const need = (what) => { if (!args[0]) throw new Error(`which ${what}? e.g. samepage ${cmd} <id>`); return args[0]; };
+  const need = (what: string): string => {
+    const id = args[0];
+    if (!id) throw new Error(`which ${what}? e.g. samepage ${cmd} <id>`);
+    return id;
+  };
 
   switch (cmd) {
     case 'add': {
-      const { memory, existed, similar, replaced } = store.add({ kind: o.kind, text: args.join(' '), why: o.why,
+      const { memory, existed, similar, replaced } = store.add({ kind, text: args.join(' '), why: o.why,
         tags: o.tags, project: here, source: 'cli', replaces: o.replaces });
       if (existed) { console.log(`Already saved (id ${memory.id}).`); break; }
       console.log(`Saved ${memory.kind} (id ${memory.id}): ${memory.text}`);
       if (replaced) console.log(`It replaces: ${replaced.text}`);
       const warn = formatSimilar(similar);
       if (warn) console.log(warn.trimStart().replace('Ask the user which one wins. To replace an old one, forget it or save again with "replaces".',
-        `If the new one wins: samepage rm <old id>  (or next time: --replaces <old id>)`));
+        'If the new one wins: samepage rm <old id>  (or next time: --replaces <old id>)'));
       await shareChange(store);
       break;
     }
     case 'list':
     case 'ls': {
-      const rows = store.list({ project: here, kind: o.kind, query: o.search, inactive: o.all });
+      const rows = store.list({ project: here, kind, query: o.search, inactive: o.all });
       console.log(formatMemories(rows, { heading: false }));
       break;
     }
@@ -102,7 +111,7 @@ async function main() {
       break;
     }
     case 'edit': {
-      const m = store.update(need('note'), { text: o.text, kind: o.kind, why: o.why, tags: o.tags });
+      const m = store.update(need('note'), { text: o.text, kind, why: o.why, tags: o.tags });
       console.log(`Updated (id ${m.id}): ${m.text}`);
       await shareChange(store);
       break;
@@ -127,11 +136,14 @@ async function main() {
       break;
     }
     case 'import': {
-      const { filesToImport, readRules } = await import('../src/importer.js');
+      const { filesToImport, readRules } = await import('../src/importer.ts');
       const files = filesToImport(args);
       if (!files.length) { console.log('No rule files found. Pass one: samepage import path/to/CLAUDE.md'); break; }
-      const found = files.flatMap((f) => { try { return readRules(f); } catch (e) { console.log(`skip ${f}: ${e.message}`); return []; } });
-      const fresh = found.filter((r) => !store.list({ project: here ?? null }).some((m) => m.text.toLowerCase() === r.text.toLowerCase()));
+      const found = files.flatMap((f) => {
+        try { return readRules(f); } catch (e) { console.log(`skip ${f}: ${errorMessage(e)}`); return []; }
+      });
+      const saved = new Set(store.list({ project: here ?? null }).map((m) => m.text.toLowerCase()));
+      const fresh = found.filter((r) => !saved.has(r.text.toLowerCase()));
       console.log(`Looked in:\n${files.map((f) => `  ${f}`).join('\n')}\n`);
       if (!fresh.length) { console.log('Nothing new to import (only list items like "- use tabs" are picked up).'); break; }
       for (const r of fresh) console.log(`  [${r.kind}] ${r.text}`);
@@ -142,16 +154,17 @@ async function main() {
       break;
     }
     case 'ui': {
-      const { startUi } = await import('../src/ui.js');
+      const { startUi } = await import('../src/ui.ts');
       const { url } = await startUi({ port: o.port ? Number(o.port) : 4317 });
       console.log(`Samepage is open at ${url}\nPress Ctrl+C to close it.`);
       break;
     }
     case 'sync': {
-      const s = await import('../src/sync.js');
+      const s = await import('../src/sync.ts');
       if (args[0] === 'setup') {
-        if (!args[1]) throw new Error('give a private git repo url: samepage sync setup git@github.com:you/my-samepage.git');
-        await s.setupSync(args[1]);
+        const url = args[1];
+        if (!url) throw new Error('give a private git repo url: samepage sync setup git@github.com:you/my-samepage.git');
+        await s.setupSync(url);
         const r = await s.sync(store);
         console.log(`Sharing is on. Got ${r.pulled.added} new notes${r.pushed ? ', sent yours' : ''}.`);
         console.log('Keep that repo PRIVATE: it holds your notes. On another computer, run the same setup command.');
@@ -173,4 +186,4 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(`samepage: ${e.message}`); process.exitCode = 1; });
+main().catch((e: unknown) => { console.error(`samepage: ${errorMessage(e)}`); process.exitCode = 1; });
