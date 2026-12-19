@@ -1,0 +1,95 @@
+import * as React from "react"
+import { toast } from "sonner"
+
+import { api, type Note, type Page } from "@/lib/api"
+import { DEFAULT_PAGE } from "@/lib/book"
+
+export type View =
+  | { kind: "chapter"; name: string }
+  | { kind: "preview" }
+  | { kind: "forgotten" }
+
+/** The view lives in the address bar (#page=design, #preview, #forgotten) so links and Back work. */
+function readView(): View {
+  const hash = decodeURIComponent(location.hash.slice(1))
+  if (hash === "preview") return { kind: "preview" }
+  if (hash === "forgotten") return { kind: "forgotten" }
+  const name = /^page=(.+)$/.exec(hash)?.[1]
+  return { kind: "chapter", name: name ?? DEFAULT_PAGE }
+}
+
+export function viewHash(v: View): string {
+  return v.kind === "chapter"
+    ? `#page=${encodeURIComponent(v.name)}`
+    : `#${v.kind}`
+}
+
+export function useView(): [View, (v: View) => void] {
+  const [view, setView] = React.useState<View>(readView)
+  React.useEffect(() => {
+    const onHash = () => setView(readView())
+    window.addEventListener("hashchange", onHash)
+    return () => window.removeEventListener("hashchange", onHash)
+  }, [])
+  const go = React.useCallback((v: View) => {
+    location.hash = viewHash(v)
+  }, [])
+  return [view, go]
+}
+
+export interface Book {
+  pages: Page[]
+  /** every note, including forgotten and replaced ones */
+  notes: Note[]
+  loading: boolean
+  error?: string
+  reload: () => Promise<void>
+  /** Run a change, then reload. Shows the error if it fails. Returns undefined on failure. */
+  run: <T>(change: () => Promise<T>) => Promise<T | undefined>
+}
+
+export function useBook(): Book {
+  const [pages, setPages] = React.useState<Page[]>([])
+  const [notes, setNotes] = React.useState<Note[]>([])
+  const [loading, setLoading] = React.useState(true)
+  const [error, setError] = React.useState<string>()
+
+  const reload = React.useCallback(
+    () =>
+      Promise.all([api.pages(), api.notes(true)])
+        .then(([p, n]) => {
+          setPages(p)
+          setNotes(n)
+          setError(undefined)
+        })
+        .catch((e: unknown) =>
+          setError(e instanceof Error ? e.message : String(e))
+        )
+        .finally(() => setLoading(false)),
+    []
+  )
+
+  React.useEffect(() => {
+    void reload()
+    // Notes can change from other helpers while the page is open: refresh when you come back to it.
+    const onFocus = () => void reload()
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [reload])
+
+  const run = React.useCallback(
+    async <T>(change: () => Promise<T>): Promise<T | undefined> => {
+      try {
+        const result = await change()
+        await reload()
+        return result
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e))
+        return undefined
+      }
+    },
+    [reload]
+  )
+
+  return { pages, notes, loading, error, reload, run }
+}

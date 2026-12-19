@@ -259,6 +259,21 @@ test('ui: pages and notes work with the token; other sites and hosts refused', a
     const torn = await (await fetch(url + 'api/pages/design', { method: 'DELETE', headers: h })).json();
     expect(torn.moved).toBe(1);
     expect((await fetch(url + 'api/notes', { headers: { ...h, host: 'evil.example:80' } })).status).toBe(403);
+
+    // the built page and its files are served; nothing outside ui/dist/assets is
+    const html = await (await fetch(url)).text();
+    const script = /src="(\/assets\/[^"]+\.js)"/.exec(html)?.[1] ?? '';
+    expect(script).not.toBe('');
+    const js = await fetch(url + script.slice(1));
+    expect(js.status).toBe(200);
+    expect(js.headers.get('content-type')).toContain('javascript');
+    expect((await fetch(url + 'assets/..%2F..%2Fpackage.json')).status).toBe(404);
+    expect((await fetch(url + 'assets/missing.js')).status).toBe(404);
+
+    // "what helpers get" for a task
+    const opened = await (await fetch(url + 'api/open?topic=' + encodeURIComponent('restyle the buttons'), { headers: h })).json();
+    expect(opened.pages[0].page.name).toBe('general');
+    expect((await fetch(url + 'api/open?topic=x')).status).toBe(403);
   } finally {
     server.close();
   }

@@ -1,0 +1,5 @@
+node_modules
+# dist is committed on purpose: Samebook serves it without a build step
+*.local
+*.log
+.DS_Store

@@ -3,16 +3,30 @@
 // so other websites can't read or change your notes.
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { join, dirname } from 'node:path';
+import { join, dirname, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore, type Store } from './store.ts';
 import { syncSoon } from './sync.ts';
-import { KINDS, errorMessage, type NewNote, type NewPage, type NoteChanges, type PageChanges } from './types.ts';
+import { VERSION } from './version.ts';
+import { errorMessage, type NewNote, type NewPage, type NoteChanges, type PageChanges } from './types.ts';
 
-const PAGE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'ui.html'), 'utf8');
+// The page is built from ui/ (React + shadcn) into ui/dist, which is committed, so no build is needed to run it.
+const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'dist');
+const TYPES: Record<string, string> = {
+  '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon',
+};
+
+/** A built file under ui/dist/assets, or undefined. Never leaves that folder. */
+function asset(pathname: string): { body: Buffer; type: string } | undefined {
+  const file = normalize(join(DIST, pathname));
+  if (!file.startsWith(join(DIST, 'assets') + sep) || !existsSync(file)) return undefined;
+  const type = TYPES[file.slice(file.lastIndexOf('.'))];
+  return type ? { body: readFileSync(file), type } : undefined;
+}
 
 export interface UiOptions { port?: number; open?: boolean; store?: Store }
 export interface UiHandle { server: Server; url: string; token: string }
@@ -23,8 +37,8 @@ export function startUi({ port = 4317, open = true, store = openStore() }: UiOpt
   const server = createServer(async (req, res) => {
     const send = (code: number, body: unknown, type = 'application/json'): ServerResponse => {
       res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-frame-options': 'DENY',
-        'referrer-policy': 'no-referrer' });
-      return res.end(typeof body === 'string' ? body : JSON.stringify(body));
+        'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' });
+      return res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
     };
     const { port: p } = server.address() as AddressInfo;
     // Block DNS-rebinding tricks: only answer to our own address.
@@ -32,8 +46,12 @@ export function startUi({ port = 4317, open = true, store = openStore() }: UiOpt
 
     const url = new URL(req.url ?? '/', 'http://x');
     if (req.method === 'GET' && url.pathname === '/') {
-      return send(200, PAGE.replace('__TOKEN__', token).replace('__KINDS__', JSON.stringify(KINDS)),
-        'text/html; charset=utf-8');
+      const page = readFileSync(join(DIST, 'index.html'), 'utf8');
+      return send(200, page.replace('__TOKEN__', token).replace('__VERSION__', VERSION), 'text/html; charset=utf-8');
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/assets/')) {
+      const file = asset(url.pathname);
+      return file ? send(200, file.body, file.type) : send(404, { error: 'not found' });
     }
     if (!url.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
     if (req.headers['x-samebook-token'] !== token) return send(403, { error: 'bad token' });
@@ -53,6 +71,9 @@ export function startUi({ port = 4317, open = true, store = openStore() }: UiOpt
         if (req.method === 'PATCH' && id) return done(store.update(id, body as NoteChanges));
         if (req.method === 'DELETE' && id) return done(store.remove(id));
         if (req.method === 'POST' && id && action === 'restore') return done(store.restore(id));
+      }
+      if (section === 'open' && req.method === 'GET') {
+        return send(200, store.open({ topic: url.searchParams.get('topic') ?? undefined, folder: url.searchParams.get('folder') }));
       }
       if (section === 'pages') {
         if (req.method === 'GET' && !id) return send(200, store.pages());

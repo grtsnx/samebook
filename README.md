@@ -11,7 +11,7 @@
 ![Bun](https://img.shields.io/badge/runs_on-Bun-fbf0df?style=flat-square&logo=bun&logoColor=black)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
-<img src="docs/screenshot.png" alt="Samebook open in a browser, showing the Design chapter with its rules, likes, things to avoid and decisions" width="820">
+<img src="docs/screenshot.png" alt="Samebook in the browser: a sidebar of chapters, and the Design chapter with its rules, likes, things to avoid and decisions" width="820">
 
 </div>
 
@@ -184,7 +184,9 @@ terminal window:
 samebook completion install
 ```
 
-The browser view (the screenshot at the top) is handy for tidying up lots of notes at once.
+The browser view (`samebook ui`, the screenshot at the top) is handy for tidying up lots of notes
+at once. Press <kbd>⌘K</kbd> to search, and open **What helpers get** to type a task and see exactly
+which chapters an AI helper would be handed for it.
 
 <details>
 <summary><b>All the commands</b></summary>
@@ -337,6 +339,7 @@ leaves out note ids unless the AI asked for them, and lists closed chapters by n
 bun install
 bun run check    # type check and tests
 bun link         # use your local copy as the samebook command
+bun run ui:build # rebuild the browser page after changing ui/
 ```
 
 | File | What's in it |
@@ -348,7 +351,8 @@ bun link         # use your local copy as the samebook command
 | `src/starter.ts` | The ready-made chapters |
 | `src/sync.ts` | Sharing through git |
 | `src/importer.ts` | Reading existing rule files |
-| `src/ui.ts`, `src/ui.html` | The browser page |
+| `src/ui.ts` | The small local server behind the browser page |
+| `ui/` | The browser page: React, Tailwind and shadcn/ui. Built into `ui/dist`, which is committed |
 | `src/cli/` | The terminal: colours, layouts and the step-by-step questions |
 | `src/types.ts` | Shared types |
 | `bin/samebook.ts` | The `samebook` command |
