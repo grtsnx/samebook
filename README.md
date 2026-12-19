@@ -14,8 +14,11 @@ every other helper follows it too. You don't copy any .md files between them.
 
 ## Setup
 
-    npm install -g github:grtsnx/samebook
-    samebook connect all      # plugs into Claude Code, Codex, Cursor, Gemini (backs up their settings)
+    npm install -g --allow-git=all github:grtsnx/samebook
+    samebook connect all
+
+(`--allow-git=all` is needed on npm 12+, which blocks installs from git by default.
+On older npm you can leave it out.)      # plugs into Claude Code, Codex, Cursor, Gemini (backs up their settings)
 
 ## Use
 
