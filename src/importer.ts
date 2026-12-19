@@ -1,4 +1,4 @@
-// Turn existing rule files (CLAUDE.md, AGENTS.md, .cursorrules, .mdc ...) into Samepage notes.
+// Turn existing rule files (CLAUDE.md, AGENTS.md, .cursorrules, .mdc ...) into Samebook notes.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,8 @@ export interface ImportedRule {
   kind: Kind;
   text: string;
   tags: string[];
+  /** the heading it sat under, e.g. "Design" (can become a page) */
+  heading: string;
   file?: string;
 }
 
@@ -38,8 +40,9 @@ export function parseRules(src: string): ImportedRule[] {
   src.split('\n').forEach((line, i) => {
     if (i === 0 && line.trim() === '---') { inFront = true; return; }
     if (inFront) { if (line.trim() === '---') inFront = false; return; }
-    if (line.includes('samepage:start')) { inOurs = true; return; }
-    if (line.includes('samepage:end')) { inOurs = false; return; }
+    // Skip our own reminder block (and the one from the old name).
+    if (/same(book|page):start/.test(line)) { inOurs = true; return; }
+    if (/same(book|page):end/.test(line)) { inOurs = false; return; }
     if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return; }
     if (inFence || inOurs) return;
     const h = line.match(/^#{1,6}\s+(.+)/);
@@ -50,7 +53,7 @@ export function parseRules(src: string): ImportedRule[] {
     if (text.length < 8 || text.length > 300 || SECRETY.test(text)) return;
     if (/^\[[^\]]*\]\([^)]*\)$/.test(text)) return; // a bare link
     const tag = heading.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().split(/\s+/).slice(0, 2).join('-');
-    out.push({ kind: guessKind(text), text, tags: tag ? [tag] : [] });
+    out.push({ kind: guessKind(text), text, tags: tag ? [tag] : [], heading });
   });
   return out;
 }

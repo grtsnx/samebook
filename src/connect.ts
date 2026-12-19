@@ -1,4 +1,4 @@
-// Plugs Samepage into each AI helper's global (all-projects) settings,
+// Plugs Samebook into each AI helper's global (all-projects) settings,
 // and adds a short reminder to each helper's own instructions file so it actually uses it.
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -7,11 +7,11 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { errorMessage } from './types.ts';
 
-const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'samepage.ts');
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'samebook.ts');
 // Full paths, so apps opened from the Dock (which don't see your shell PATH) still find it.
 const CMD = { command: process.execPath, args: [BIN, 'serve'] };
-const NAME = 'samepage';
-const OLD_NAMES = ['samebook']; // earlier name of this project, cleaned up on connect
+const NAME = 'samebook';
+const OLD_NAMES = ['samebook', 'samepage']; // earlier names of this project, cleaned up on connect
 const home = homedir();
 
 export type Action = 'connect' | 'disconnect';
@@ -30,13 +30,15 @@ interface McpJsonConfig {
   [key: string]: unknown;
 }
 
-export const NUDGE = `<!-- samepage:start -->
-## Samepage (shared likes and rules)
-At the start of every task, call the \`samepage_recall\` tool (pass the project folder) and follow what it returns.
-When I state a lasting preference ("always...", "never...", "I prefer...", "we chose X"), save it with \`samepage_remember\`.
+export const NUDGE = `<!-- samebook:start -->
+## Samebook (my shared likes and rules)
+At the start of every task, call the \`samebook_recall\` tool with the project folder and a few words about the task, and follow what it returns.
+It opens the right pages of my book (General is always open; topic pages like Design open when the task is about them).
+When I state a lasting preference ("always...", "never...", "I prefer...", "we chose X"), save it with \`samebook_remember\` on the page it belongs to.
 If it clashes with something saved, ask me which one wins.
-<!-- samepage:end -->`;
-const NUDGE_RE = /\n*<!-- samepage:start -->[\s\S]*?<!-- samepage:end -->\n*/g;
+<!-- samebook:end -->`;
+// Also matches blocks left by the old name (samepage).
+const NUDGE_RE = /\n*<!-- same(?:book|page):start -->[\s\S]*?<!-- same(?:book|page):end -->\n*/g;
 
 /** Text with exactly one reminder block at the end (running it twice changes nothing). */
 export const withNudge = (src: string): string =>
@@ -48,7 +50,7 @@ export const withoutNudge = (src: string): string => {
 };
 
 function backup(file: string): void {
-  if (existsSync(file)) copyFileSync(file, `${file}.samepage-backup`);
+  if (existsSync(file)) copyFileSync(file, `${file}.samebook-backup`);
 }
 
 function has(cmd: string): boolean {
@@ -68,7 +70,7 @@ function addNudge(file: string | null): void {
 function removeNudge(file: string | null): void {
   if (!file || !existsSync(file)) return;
   const src = readFileSync(file, 'utf8');
-  if (!src.includes('<!-- samepage:start -->')) return;
+  if (!/<!-- same(book|page):start -->/.test(src)) return;
   backup(file);
   writeFileSync(file, withoutNudge(src));
 }
@@ -172,6 +174,6 @@ export function run(action: Action, names: string[]): void {
   }
   if (action === 'connect' && picked.includes('cursor') && TOOLS.cursor?.found()) {
     console.log('\n  Cursor tip: for best results, paste this into Cursor > Settings > Rules > User Rules:');
-    console.log('  "At the start of every task, call samepage_recall and follow it. Save lasting preferences with samepage_remember."');
+    console.log('  "At the start of every task, call samebook_recall (with the folder and what the task is about) and follow it. Save lasting preferences with samebook_remember."');
   }
 }

@@ -1,5 +1,5 @@
-// `samepage ui`: a small page in your browser to see and edit your notebook.
-// Only listens on this computer, and every change needs a secret token from the page,
+// `samebook ui`: a small page in your browser to read and edit your book.
+// Only listens on this computer, and every request needs a secret token from the page,
 // so other websites can't read or change your notes.
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -10,7 +10,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore, type Store } from './store.ts';
 import { syncSoon } from './sync.ts';
-import { KINDS, errorMessage, type MemoryChanges, type NewMemory } from './types.ts';
+import { KINDS, errorMessage, type NewNote, type NewPage, type NoteChanges, type PageChanges } from './types.ts';
 
 const PAGE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'ui.html'), 'utf8');
 
@@ -36,7 +36,7 @@ export function startUi({ port = 4317, open = true, store = openStore() }: UiOpt
         'text/html; charset=utf-8');
     }
     if (!url.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
-    if (req.headers['x-samepage-token'] !== token) return send(403, { error: 'bad token' });
+    if (req.headers['x-samebook-token'] !== token) return send(403, { error: 'bad token' });
 
     let body: Record<string, unknown> = {};
     if (req.method !== 'GET') {
@@ -44,18 +44,22 @@ export function startUi({ port = 4317, open = true, store = openStore() }: UiOpt
       for await (const c of req) { raw += c; if (raw.length > 100_000) return send(413, { error: 'too big' }); }
       try { body = raw ? JSON.parse(raw) as Record<string, unknown> : {}; } catch { return send(400, { error: 'bad json' }); }
     }
-    const [, section, id, action] = url.pathname.split('/').filter(Boolean); // api / memories / id? / action?
+    const [, section, id, action] = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    const done = <T>(value: T): ServerResponse => { syncSoon(store); return send(200, value); };
     try {
-      if (section !== 'memories') return send(404, { error: 'not found' });
-      if (req.method === 'GET' && !id) return send(200, store.list({ inactive: url.searchParams.has('inactive') }));
-      if (req.method === 'POST' && !id) {
-        const r = store.add({ ...(body as unknown as NewMemory), source: 'samepage ui' });
-        syncSoon(store);
-        return send(200, r);
+      if (section === 'notes') {
+        if (req.method === 'GET' && !id) return send(200, store.list({ inactive: url.searchParams.has('inactive') }));
+        if (req.method === 'POST' && !id) return done(store.add({ ...(body as unknown as NewNote), source: 'samebook ui' }));
+        if (req.method === 'PATCH' && id) return done(store.update(id, body as NoteChanges));
+        if (req.method === 'DELETE' && id) return done(store.remove(id));
+        if (req.method === 'POST' && id && action === 'restore') return done(store.restore(id));
       }
-      if (req.method === 'PATCH' && id) { const m = store.update(id, body as MemoryChanges); syncSoon(store); return send(200, m); }
-      if (req.method === 'DELETE' && id) { const m = store.remove(id); syncSoon(store); return send(200, m); }
-      if (req.method === 'POST' && id && action === 'restore') { const m = store.restore(id); syncSoon(store); return send(200, m); }
+      if (section === 'pages') {
+        if (req.method === 'GET' && !id) return send(200, store.pages());
+        if (req.method === 'POST' && !id) return done(store.addPage(body as unknown as NewPage));
+        if (req.method === 'PATCH' && id) return done(store.updatePage(id, body as PageChanges));
+        if (req.method === 'DELETE' && id) return done(store.removePage(id));
+      }
       return send(404, { error: 'not found' });
     } catch (e) {
       return send(400, { error: errorMessage(e) });
