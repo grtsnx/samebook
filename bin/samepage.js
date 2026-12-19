@@ -85,7 +85,7 @@ async function main() {
       console.log(`Saved ${memory.kind} (id ${memory.id}): ${memory.text}`);
       if (replaced) console.log(`It replaces: ${replaced.text}`);
       const warn = formatSimilar(similar);
-      if (warn) console.log(warn.replace('Ask the user which one wins. To replace an old one, forget it or save again with "replaces".',
+      if (warn) console.log(warn.trimStart().replace('Ask the user which one wins. To replace an old one, forget it or save again with "replaces".',
         `If the new one wins: samepage rm <old id>  (or next time: --replaces <old id>)`));
       await shareChange(store);
       break;
