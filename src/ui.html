@@ -80,7 +80,7 @@ const TOKEN = '__TOKEN__';
 const KINDS = __KINDS__;
 const TITLES = { rule: 'Rules', like: 'Likes', avoid: 'Avoid', decision: 'Decisions' };
 const HINT = { rule: 'Always do', like: 'Taste / style', avoid: 'Never do', decision: 'Choice made' };
-let pages = [], notes = [], current = 'general', mode = 'page', showForgotten = false, query = '';
+let pages = [], notes = [], current = decodeURIComponent((location.hash.match(/page=([^&]+)/) || [])[1] || 'general'), mode = 'page', showForgotten = false, query = '';
 let openHistory = new Set(), editing = null;
 
 const $ = (s) => document.querySelector(s);
@@ -122,7 +122,7 @@ function card(n, showPage) {
       <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" data-act="cancel">Cancel</button></div>
     </form><div></div></div>`;
   const meta = [showPage && `page: ${esc(pages.find((p) => p.name === n.page)?.title || n.page)}`, n.why && `why: ${esc(n.why)}`,
-    n.source && `saved by ${esc(n.source)}`, n.deleted_at && 'forgotten', n.superseded_by && `replaced by ${n.superseded_by}`].filter(Boolean).join(' · ');
+    n.source && `saved ${n.source === "terminal" || n.source === "import" || n.source === "samebook ui" ? "from" : "by"} ${esc(n.source === "samebook ui" ? "this page" : n.source)}`, n.deleted_at && 'forgotten', n.superseded_by && `replaced by ${n.superseded_by}`].filter(Boolean).join(' · ');
   const hist = openHistory.has(n.id) ? `<div class="history">${n.history.length ? n.history.slice().reverse().map((h) =>
     `${new Date(h.at).toLocaleString()} - ${esc(h.change)}: was "${esc(h.text)}"`).join('<br>') : 'No changes yet.'}</div>` : '';
   return `<div class="card ${active ? '' : 'inactive'}"><div class="stripe k-${n.kind}"></div>
@@ -180,7 +180,7 @@ function render() {
 }
 
 const act = {
-  'page': (el) => { mode = 'page'; current = el.dataset.name; editing = null; warn(''); render(); },
+  'page': (el) => { mode = 'page'; current = el.dataset.name; editing = null; warn(''); history.replaceState(null, '', '#page=' + encodeURIComponent(current)); render(); },
   'all-pages': () => { mode = 'all'; render(); },
   'new-page': async () => {
     const name = prompt('Name of the new page (e.g. Design, Backend, Writing):'); if (!name) return;

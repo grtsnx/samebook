@@ -135,7 +135,7 @@ async function main(): Promise<void> {
     case 'add': {
       const page = o.here ? herePage(store).name : o.page ?? DEFAULT_PAGE;
       const { note, existed, similar, replaced, newPage } = store.add({ page, kind, text: args.join(' '), why: o.why,
-        tags: o.tags, source: 'cli', replaces: o.replaces });
+        tags: o.tags, source: 'terminal', replaces: o.replaces });
       if (existed) { console.log(`Already saved (id ${note.id}).`); break; }
       if (newPage) console.log(`(Made a new page "${newPage.name}". It opens when a task is about it.)`);
       console.log(`Saved ${note.kind} on page "${note.page}" (id ${note.id}): ${note.text}`);
