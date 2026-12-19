@@ -233,7 +233,8 @@ test('cli + sync: two computers share pages and notes through a git repo', async
   cli(laptop, 'sync');
   expect(cli(laptop, 'list')).toContain('No purple gradients');
 
-  const id = cli(laptop, 'list', '--page', 'design').match(/Rounded corners\s+\{id: (\w+)\}/)?.[1] ?? '';
+  const id = cli(laptop, 'list', 'design').match(/Rounded corners\s+#(\w+)/)?.[1] ?? '';
+  expect(id).toMatch(/^\w{6}$/);
   cli(laptop, 'rm', id);
   cli(desktop, 'sync');
   expect(cli(desktop, 'list')).not.toContain('Rounded corners');
@@ -423,4 +424,54 @@ test('connect: hook settings are added once, removed cleanly, and leave other ho
   expect(c.withTomlHooks(withH, '"/b" "/x/samebook.ts" hook codex')).toBe(withH);
   expect(withH).toContain('[[hooks.UserPromptSubmit.hooks]]');
   expect(c.withoutTomlHooks(withH)).toBe(toml);
+});
+
+// ---------------------------------------------------------------------------------
+// The command line
+// ---------------------------------------------------------------------------------
+test('cli: quick saves, finding, friendly errors, help and the home screen', () => {
+  const home = tmp();
+  const run = (...args: string[]): { out: string; err: string; code: number } => {
+    const r = Bun.spawnSync([process.execPath, BIN, ...args], { env: { ...process.env, SAMEBOOK_HOME: home, NO_COLOR: '1' } });
+    return { out: r.stdout.toString(), err: r.stderr.toString(), code: r.exitCode ?? -1 };
+  };
+
+  // empty home screen points the way
+  expect(run().out).toContain('Your book is empty');
+  // quick saves
+  expect(run('avoid', 'No purple gradients', '-w', 'looks generic').out).toMatch(/Saved to General .*\[avoid\] No purple gradients #\w{6}/);
+  expect(run('like', 'Soft shadows', '-p', 'design').out).toContain('Made a new chapter, Design');
+  expect(run('decide', 'We use Postgres').out).toContain('[decided] We use Postgres');
+  // plain `add` with everything given doesn't ask anything
+  expect(run('add', 'Small functions', '-k', 'rule', '-p', 'coding').out).toContain('Saved to Coding');
+  // without a terminal, a missing text is a clear error, not a hang
+  const noText = run('add');
+  expect(noText.code).toBe(1);
+  expect(noText.err).toContain('What should be saved?');
+
+  const list = run('list').out;
+  expect(list).toContain('General');
+  expect(list).toMatch(/\[avoid\] No purple gradients — looks generic\s+#\w{6}/);
+  expect(run('list', 'design').out).not.toContain('Postgres');
+  expect(run('find', 'postgres').out).toContain('We use Postgres');
+  expect(run('chapters').out).toContain('Design');
+
+  // did you mean
+  expect(run('lsit').err).toContain('Did you mean samebook list?');
+  expect(run('list', 'desgin').err).toContain('Did you mean design?');
+  expect(run('chapter', 'pinn', 'design').err).toContain('samebook chapter pin');
+  expect(run('rm', 'zzzzzz').err).toContain('No note with id zzzzzz');
+  expect(run('add', 'x', '--kind', 'maybe').err).toContain('--kind can be');
+
+  // help
+  expect(run('help').out).toContain('samebook avoid <text>');
+  expect(run('help', 'chapter').out).toContain('samebook chapter include');
+  expect(run('avoid', '--help').out).toContain('samebook avoid <text>');
+
+  // home screen with notes
+  const homeScreen = run().out;
+  expect(homeScreen).toContain('4 notes in 3 chapters');
+  expect(homeScreen).toContain('samebook add');
+  // json for scripts
+  expect(JSON.parse(run('list', '--json').out).length).toBe(4);
 });

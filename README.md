@@ -138,53 +138,69 @@ Closed chapters aren't hidden, by the way. The AI is told they exist and can ope
 decides it needs it.
 
 You can make your own chapters too, either by asking ("save this on a new *Marketing* page")
-or with `samebook page add`. You can also pin a chapter to a project folder, so your
+or with `samebook chapter add`. You can also pin a chapter to a project folder, so your
 project-specific notes show up whenever you're working in that project.
 
-## Seeing your book
+## The terminal
+
+Type `samebook` on its own and you get your book at a glance: how many notes, which chapters,
+and whether your AI helpers are connected.
+
+The quickest way to save something is to say what kind of note it is:
 
 ```bash
-samebook ui
+samebook avoid "purple gradients" -w "looks generic"
+samebook like "soft shadows on cards" -p design
+samebook rule "small functions, early returns" -p coding
+samebook decide "we use Postgres" -p backend
 ```
 
-This opens the page in the screenshot above, in your browser. You can read, add, change and
-delete notes there, and move them between chapters. It runs only on your computer.
+Or just type `samebook add` and it walks you through it. It guesses the kind and the chapter
+from what you wrote, so most of the time you only press Enter.
 
-If you prefer the terminal, `samebook open --topic "landing page"` shows exactly what an AI
-helper would get for that task.
+You never need to copy an id. `samebook edit` and `samebook rm` show a list you can search
+and pick from. And if you mistype something, it'll suggest what you probably meant.
+
+```bash
+samebook list            # your whole book
+samebook list design     # one chapter
+samebook find buttons    # search everything
+samebook open "build the signup form"   # what an AI helper would get for that task
+samebook ui              # the same book, in your browser
+```
+
+The browser view (the screenshot at the top) is handy for tidying up lots of notes at once.
 
 <details>
-<summary><b>All the terminal commands</b></summary>
+<summary><b>All the commands</b></summary>
 
 <br>
 
 **Notes**
 
 ```bash
-samebook add "No purple gradients" --kind avoid --why "looks generic"
-samebook add "Soft shadows on cards" --page design --kind like
-samebook add "Uses Convex" --kind decision --here    # the chapter pinned to this folder
-samebook list                                        # everything
-samebook list --page design                          # one chapter
-samebook edit <id> --text "new wording"
-samebook edit <id> --page backend                    # move it
-samebook rm <id>                                     # forget it (can be undone)
-samebook restore <id>                                # bring it back
-samebook history <id>                                # every change, and who made it
+samebook add [text] [-p chapter] [-k kind] [-w why]   # asks for whatever you leave out
+samebook avoid | like | rule | decide <text> [-p chapter]
+samebook list [chapter] [--all]          # --all includes forgotten notes
+samebook find <words>
+samebook edit [id]                       # pick from a list if you leave out the id
+samebook rm [id]                         # forget (can be undone)
+samebook restore [id]
+samebook history [id]
+samebook open [task words]
+samebook ui
 ```
-
-The `<id>` is the short code shown next to each note, like `3f9a1c`.
 
 **Chapters**
 
 ```bash
-samebook pages
-samebook page add writing --about "Emails, docs and copy"
-samebook page add frontend --includes design,coding
-samebook page include writing design     # opening Writing also opens Design
-samebook page pin moduos ~/code/moduos   # open it whenever you work in that folder
-samebook page edit design --always       # open it for every task
-samebook page rm writing                 # its notes move to General
+samebook chapters
+samebook chapter add [name]                       # asks you the rest
+samebook chapter add frontend --includes design,coding
+samebook chapter include writing design           # opening Writing also opens Design
+samebook chapter pin moduos ~/code/moduos         # open it whenever you work there
+samebook chapter edit design --always             # open it for every task
+samebook chapter rm writing                       # its notes move to General
 ```
 
 **Everything else**
@@ -192,13 +208,17 @@ samebook page rm writing                 # its notes move to General
 ```bash
 samebook starter          # add the ready-made chapters
 samebook doctor           # check that it's all connected and working
-samebook ui               # open the book in your browser
+samebook import           # bring in rules you already wrote elsewhere
 samebook backups          # list daily backups
 samebook backups restore 2026-12-19
-samebook update           # get the latest version
-samebook disconnect all   # unplug from every AI helper
-samebook help
+samebook sync setup <private repo>
+samebook update
+samebook connect all | disconnect all
+samebook help [command]
 ```
+
+`--json` on `list` and `chapters` prints data for scripts. Colour turns off on its own when
+the output goes to another program, or when `NO_COLOR` is set.
 
 </details>
 
@@ -208,12 +228,12 @@ If you've already written rules in a `CLAUDE.md`, `AGENTS.md` or Cursor rules fi
 read them in:
 
 ```bash
-samebook import                  # shows what it found, saves nothing yet
-samebook import --split --yes    # saves them, one chapter per heading
+samebook import
 ```
 
-It picks up bullet points, makes a reasonable guess at what kind of note each one is, and
-skips code examples and anything that looks like a password or key.
+It finds your rule files, picks out the bullet points, guesses what kind of note each one is,
+and shows you the list. You untick anything you don't want, and choose whether each heading
+becomes its own chapter. Code examples and anything that looks like a password or key are skipped.
 
 ## Using it on more than one computer
 
@@ -312,6 +332,7 @@ bun link         # use your local copy as the samebook command
 | `src/sync.ts` | Sharing through git |
 | `src/importer.ts` | Reading existing rule files |
 | `src/ui.ts`, `src/ui.html` | The browser page |
+| `src/cli/` | The terminal: colours, layouts and the step-by-step questions |
 | `src/types.ts` | Shared types |
 | `bin/samebook.ts` | The `samebook` command |
 
