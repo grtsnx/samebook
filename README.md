@@ -69,7 +69,7 @@ Restart any AI helper you had open, and you're done. If you want to double-check
 > **Cursor users:** Cursor only lets Samebook in at the start of a chat, not on every message.
 > To make up for that, paste this into **Cursor → Settings → Rules → User Rules**:
 >
-> `At the start of every task, call samebook_recall (with the folder and what the task is about) and follow it. Save lasting preferences with samebook_remember.`
+> `Follow my saved rules from Samebook (call samebook_recall with the folder and topic at the start of a task). Save lasting preferences I state with samebook_remember.`
 
 ## Using it
 
@@ -86,6 +86,11 @@ the helper will notice that it clashes with what you said before, and ask you wh
 You also don't need to remind anyone to check the book. Samebook hooks into each app, so the
 app hands the right parts of the book to the AI before it starts thinking. That takes about
 a twentieth of a second, and it never sends the same thing twice in one chat unless it changed.
+
+It's also careful with tokens, since those cost you money and room in the AI's memory.
+A small book (a few dozen notes) is sent once, in full, at the start of a chat, and after that
+most messages cost nothing. Bigger books are sent a chapter at a time, only when a task needs
+that chapter. In practice, a chat starts with well under a thousand tokens of Samebook in it.
 
 ### Four kinds of notes
 
@@ -284,9 +289,12 @@ SQLite database. AI helpers get to it in two ways:
 - **Hooks.** Each app runs `samebook hook <app>` when a chat starts (and, where the app allows it,
   on every message). It prints the chapters the task needs, in that app's format. It never blocks a
   chat: if anything goes wrong, it prints nothing.
-- **An [MCP](https://modelcontextprotocol.io) server** (`samebook serve`), which gives helpers tools to
-  read and write the book: `samebook_recall`, `samebook_remember`, `samebook_pages`,
-  `samebook_page`, `samebook_update`, `samebook_forget` and `samebook_history`.
+- **An [MCP](https://modelcontextprotocol.io) server** (`samebook serve`), which gives helpers four tools:
+  `samebook_recall` (read), `samebook_remember` (save), `samebook_note` (change, move, forget or
+  show the history of a note) and `samebook_pages` (list or set up chapters).
+
+Everything the AI reads is kept short on purpose. The text uses a compact one-line-per-note format,
+leaves out note ids unless the AI asked for them, and lists closed chapters by name only.
 
 ```bash
 bun install

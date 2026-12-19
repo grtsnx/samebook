@@ -490,6 +490,29 @@ export function formatOpened(book: OpenedBook): string {
   return out.join('\n').trimEnd();
 }
 
+// ---- compact text for AI helpers (every token counts) ------------------------------
+const SHORT_KIND: Record<Kind, string> = { rule: 'do', like: 'like', avoid: 'avoid', decision: 'decided' };
+
+function compactNote(n: Note, ids: boolean): string {
+  return `${SHORT_KIND[n.kind]}: ${n.text}${n.why ? ` (why: ${n.why})` : ''}${ids ? ` #${n.id}` : ''}`;
+}
+
+/**
+ * The book in as few tokens as possible:
+ *   [General]
+ *   avoid: No purple gradients (why: looks generic)
+ *   Closed chapters: backend, coding
+ */
+export function formatCompact(book: OpenedBook, { ids = false, closed = true }: { ids?: boolean; closed?: boolean } = {}): string {
+  const out: string[] = [];
+  for (const { page, notes } of book.pages) {
+    if (!notes.length) continue;
+    out.push(`[${page.title}]`, ...KINDS.flatMap((k) => notes.filter((n) => n.kind === k).map((n) => compactNote(n, ids))));
+  }
+  if (closed && book.closed.length) out.push(`Closed chapters (open with samebook_recall if needed): ${book.closed.map((p) => p.name).join(', ')}`);
+  return out.join('\n');
+}
+
 /** A plain list of notes, grouped by page. */
 export function formatNotes(notes: Note[], pages: Page[]): string {
   if (!notes.length) return 'No notes yet.';

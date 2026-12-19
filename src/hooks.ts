@@ -9,7 +9,7 @@
 //     unless they changed since.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatOpened, openStore, samebookHome, type Store } from './store.ts';
+import { formatCompact, openStore, samebookHome, type Store } from './store.ts';
 import type { OpenedBook } from './types.ts';
 
 export const HOOK_APPS = ['claude', 'codex', 'gemini', 'cursor'] as const;
@@ -28,6 +28,8 @@ export interface HookInput {
 
 type Moment = 'start' | 'prompt';
 const MAX_CHARS = 12_000;
+/** A book this small (about 600 tokens) is cheaper to send whole, once, than chapter by chapter. */
+export const SMALL_BOOK_CHARS = 2_400;
 
 function momentOf(event: string | undefined): Moment {
   return /start/i.test(event ?? '') ? 'start' : 'prompt';
@@ -69,7 +71,8 @@ function pageVersion(store: Store, name: string, pageUpdated: string): string {
 }
 
 // ---- building the text ------------------------------------------------------------
-const FOOTER = '\n\n(From Samebook. Follow these. When the user states a new lasting preference, save it with the samebook_remember tool.)';
+const HEADER = "The user's saved rules (Samebook). Follow them:";
+const MORE_HEADER = 'More of the user\'s saved rules (Samebook) for this message:';
 
 function cap(text: string): string {
   return text.length <= MAX_CHARS ? text
@@ -81,9 +84,13 @@ export function contextFor(store: Store, input: HookInput): string {
   const moment = momentOf(input.hook_event_name);
   const folder = input.cwd || input.workspace_roots?.[0] || undefined;
   const session = input.session_id || input.conversation_id;
-  const book = store.open({ folder, topic: moment === 'prompt' ? input.prompt : undefined });
+  let book = store.open({ folder, topic: moment === 'prompt' ? input.prompt : undefined });
 
   if (moment === 'start') tidySessions();
+  // Small book: treat it as one piece. It's all handed over at the start, and after that
+  // any change anywhere in it is passed on with the next message.
+  const whole = store.open({ pages: store.pages().map((p) => p.name) });
+  if (formatCompact(whole).length <= SMALL_BOOK_CHARS) book = whole;
   const seen = moment === 'start' ? { pages: {} } : readSeen(session);
 
   const fresh: OpenedBook['pages'] = [];
@@ -97,12 +104,11 @@ export function contextFor(store: Store, input: HookInput): string {
 
   if (moment === 'start') {
     const total = store.list().length;
-    if (!total) return 'Samebook (the user\'s shared book of likes and rules) is empty so far. When the user states a lasting preference ("always...", "never...", "I prefer..."), save it with the samebook_remember tool.';
-    return cap(formatOpened({ pages: fresh, closed: book.closed }) + FOOTER);
+    if (!total) return "The user's Samebook (saved likes and rules) is empty so far. Save lasting preferences they state with samebook_remember.";
+    return cap(`${HEADER}\n${formatCompact({ pages: fresh, closed: book.closed })}`);
   }
   if (!fresh.length) return '';
-  return cap(formatOpened({ pages: fresh, closed: [] }).replace(
-    "# The user's Samebook: their likes, rules and decisions", '# More from the user\'s Samebook for this message') + FOOTER);
+  return cap(`${MORE_HEADER}\n${formatCompact({ pages: fresh, closed: [] }, { closed: false })}`);
 }
 
 /** Wrap the text the way each app expects. */

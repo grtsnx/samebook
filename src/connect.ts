@@ -58,11 +58,7 @@ function pathsOk(command: unknown, args: unknown): boolean {
 
 // ---- reminder block ---------------------------------------------------------------
 export const NUDGE = `<!-- samebook:start -->
-## Samebook (my shared likes and rules)
-At the start of every task, call the \`samebook_recall\` tool with the project folder and a few words about the task, and follow what it returns.
-It opens the right pages of my book (General is always open; topic pages like Design open when the task is about them).
-When I state a lasting preference ("always...", "never...", "I prefer...", "we chose X"), save it with \`samebook_remember\` on the page it belongs to.
-If it clashes with something saved, ask me which one wins.
+Follow my saved rules from Samebook (call samebook_recall if they weren't given to you). Save lasting preferences I state with samebook_remember.
 <!-- samebook:end -->`;
 // Also matches blocks left by the old name (samepage).
 const NUDGE_RE = /\n*<!-- same(?:book|page):start -->[\s\S]*?<!-- same(?:book|page):end -->\n*/g;
@@ -293,6 +289,6 @@ export function run(action: Action, names: string[]): void {
   if (picked.includes('cursor') && TOOLS.cursor?.found()) {
     console.log('\n  Cursor: hooks hand over your book when a chat starts. For best results also paste this into');
     console.log('  Cursor > Settings > Rules > User Rules:');
-    console.log('  "At the start of every task, call samebook_recall (with the folder and what the task is about) and follow it. Save lasting preferences with samebook_remember."');
+    console.log('  "Follow my saved rules from Samebook (call samebook_recall with the folder and topic at the start of a task). Save lasting preferences I state with samebook_remember."');
   }
 }

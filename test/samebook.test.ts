@@ -173,7 +173,7 @@ test('connect: toml block and reminder block are added and removed cleanly', () 
   expect(withoutNudge(once)).toBe('# Identity\n\nBe nice.\n');
 });
 
-test('mcp: helpers share the book, pages open by topic, clashes reported', async () => {
+test('mcp: helpers share the book through 4 small tools', async () => {
   const env = { ...process.env, SAMEBOOK_HOME: tmp() };
   const connectAs = async (name: string): Promise<Client> => {
     const c = new Client({ name, version: '1' });
@@ -185,34 +185,36 @@ test('mcp: helpers share the book, pages open by topic, clashes reported', async
   try {
     expect(claude.getInstructions()).toContain('samebook_recall');
     const tools = (await claude.listTools()).tools.map((t) => t.name).sort();
-    expect(tools).toEqual(['samebook_forget', 'samebook_history', 'samebook_page', 'samebook_pages', 'samebook_recall',
-      'samebook_remember', 'samebook_update']);
+    expect(tools).toEqual(['samebook_note', 'samebook_pages', 'samebook_recall', 'samebook_remember']);
 
     await claude.callTool({ name: 'samebook_remember', arguments: { kind: 'avoid', text: 'No purple gradients', why: 'looks generic' } });
-    await claude.callTool({ name: 'samebook_page', arguments: { name: 'design', about: 'colors, layout, buttons' } });
+    await claude.callTool({ name: 'samebook_pages', arguments: { name: 'design', about: 'colors, layout, buttons' } });
     const saved = await claude.callTool({ name: 'samebook_remember', arguments: { page: 'design', kind: 'like', text: 'Soft shadows on cards' } });
-    expect(textOf(saved)).toContain('Saved on page "design"');
+    expect(textOf(saved)).toMatch(/^Saved on design #\w{6}$/);
 
     const coding = textOf(await cursor.callTool({ name: 'samebook_recall', arguments: { topic: 'fix the login bug' } }));
-    expect(coding).toContain('No purple gradients (why: looks generic)');
+    expect(coding).toMatch(/avoid: No purple gradients \(why: looks generic\) #\w{6}/);
     expect(coding).not.toContain('Soft shadows');
-    expect(coding).toContain('- design (colors, layout, buttons)');
+    expect(coding).toContain('Closed chapters (open with samebook_recall if needed): design');
 
     const styling = textOf(await cursor.callTool({ name: 'samebook_recall', arguments: { topic: 'restyle the pricing buttons' } }));
-    expect(styling).toContain('Soft shadows on cards');
+    expect(styling).toContain('like: Soft shadows on cards');
 
     const clash = await cursor.callTool({ name: 'samebook_remember', arguments: { kind: 'like', text: 'Use purple gradients on cards' } });
     expect(textOf(clash)).toContain('looks like the opposite');
 
+    const id = styling.match(/Soft shadows on cards #(\w+)/)?.[1] ?? '';
+    expect(textOf(await cursor.callTool({ name: 'samebook_note', arguments: { id, action: 'update', page: 'general' } }))).toContain('(general)');
+    expect(textOf(await cursor.callTool({ name: 'samebook_note', arguments: { id, action: 'history' } }))).toContain('moved from page design');
+    expect(textOf(await cursor.callTool({ name: 'samebook_note', arguments: { id, action: 'forget' } }))).toContain('Forgot');
     expect(textOf(await cursor.callTool({ name: 'samebook_pages', arguments: {} }))).toContain('design');
-    expect((await cursor.callTool({ name: 'samebook_forget', arguments: { id: 'zzzzzz' } })).isError).toBe(true);
+    expect((await cursor.callTool({ name: 'samebook_note', arguments: { id: 'zzzzzz', action: 'forget' } })).isError).toBe(true);
     expect(openStore(env.SAMEBOOK_HOME).list()[0]?.source).toBe('claude-code');
   } finally {
     await claude.close();
     await cursor.close();
   }
 });
-
 test('cli + sync: two computers share pages and notes through a git repo', async () => {
   const remote = join(tmp(), 'book.git');
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
@@ -310,7 +312,7 @@ test('backups: one copy a day, and it opens as a working book', async () => {
 // ---------------------------------------------------------------------------------
 // Hooks
 // ---------------------------------------------------------------------------------
-test('hooks: start hands over General + folder pages, messages add only new pages', async () => {
+test('hooks (big book): start hands over General + folder pages, messages add only new chapters', async () => {
   const { contextFor } = await import('../src/hooks.ts');
   const prev = process.env.SAMEBOOK_HOME;
   process.env.SAMEBOOK_HOME = tmp();
@@ -322,25 +324,44 @@ test('hooks: start hands over General + folder pages, messages add only new page
     s.add({ page: 'design', text: 'Rounded corners' });
     s.addPage({ name: 'moduos', folders: ['/code/moduos'] });
     s.add({ page: 'moduos', kind: 'decision', text: 'Uses Convex' });
+    // make the book too big to send whole
+    for (let i = 0; i < 60; i++) s.add({ page: 'archive', text: `An older preference about thing number ${i} that is quite long` });
 
     const start = contextFor(s, { hook_event_name: 'SessionStart', session_id: 'a', cwd: '/code/moduos' });
-    expect(start).toContain('No purple gradients');
-    expect(start).toContain('Uses Convex');
+    expect(start).toContain('avoid: No purple gradients');
+    expect(start).toContain('decided: Uses Convex');
     expect(start).not.toContain('Rounded corners');
-    expect(start).toContain('- design (colors and buttons)');
+    expect(start).not.toContain('#'); // no ids in automatic context
+    expect(start).toMatch(/Closed chapters .*: archive, design/);
 
-    // same chat, a message about buttons: only Design is new
     const msg = contextFor(s, { hook_event_name: 'UserPromptSubmit', session_id: 'a', cwd: '/code/moduos', prompt: 'make the buttons blue' });
-    expect(msg).toContain('Rounded corners');
+    expect(msg).toContain('do: Rounded corners');
     expect(msg).not.toContain('No purple gradients');
-    // asking again changes nothing
     expect(contextFor(s, { hook_event_name: 'UserPromptSubmit', session_id: 'a', cwd: '/code/moduos', prompt: 'buttons again' })).toBe('');
-    // another helper saves something: it shows up on the next message
     s.add({ text: 'Always write TypeScript' });
-    const after = contextFor(s, { hook_event_name: 'BeforeAgent', session_id: 'a', cwd: '/code/moduos', prompt: 'ok next' });
-    expect(after).toContain('Always write TypeScript');
-    // a different chat starts fresh
+    expect(contextFor(s, { hook_event_name: 'BeforeAgent', session_id: 'a', cwd: '/code/moduos', prompt: 'ok next' })).toContain('Always write TypeScript');
     expect(contextFor(s, { hook_event_name: 'sessionStart', conversation_id: 'b', workspace_roots: ['/x'] })).toContain('Always write TypeScript');
+  } finally {
+    process.env.SAMEBOOK_HOME = prev;
+  }
+});
+
+test('hooks (small book): everything at the start, then nothing until something changes', async () => {
+  const { contextFor } = await import('../src/hooks.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const s = openStore();
+    s.add({ kind: 'avoid', text: 'No purple gradients' });
+    s.add({ page: 'design', text: 'Rounded corners' });
+    s.add({ page: 'writing', kind: 'like', text: 'Short sentences' });
+    const start = contextFor(s, { hook_event_name: 'SessionStart', session_id: 's', cwd: '/tmp' });
+    expect(start).toContain('Rounded corners');
+    expect(start).toContain('Short sentences');
+    expect(start).not.toContain('Closed chapters');
+    expect(contextFor(s, { hook_event_name: 'UserPromptSubmit', session_id: 's', cwd: '/tmp', prompt: 'design the buttons' })).toBe('');
+    s.add({ page: 'design', text: 'Max two fonts' });
+    expect(contextFor(s, { hook_event_name: 'UserPromptSubmit', session_id: 's', cwd: '/tmp', prompt: 'pick fonts' })).toContain('Max two fonts');
   } finally {
     process.env.SAMEBOOK_HOME = prev;
   }
