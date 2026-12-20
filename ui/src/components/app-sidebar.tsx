@@ -8,6 +8,7 @@ import {
 } from "lucide-react"
 
 import { useBookContext } from "@/components/book-context"
+import { Segmented } from "@/components/segmented"
 import { useTheme } from "@/components/theme-provider"
 import {
   Sidebar,
@@ -25,12 +26,7 @@ import {
   SidebarMenuSkeleton,
   SidebarRail,
 } from "@/components/ui/sidebar"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import { VERSION } from "@/lib/api"
 import { isActive } from "@/lib/book"
 
@@ -81,12 +77,17 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupLabel>Chapters</SidebarGroupLabel>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <SidebarGroupAction onClick={newChapter} aria-label="New chapter">
-                <PlusIcon />
-              </SidebarGroupAction>
+            <TooltipTrigger
+              render={
+                <SidebarGroupAction
+                  onClick={newChapter}
+                  aria-label="New chapter"
+                />
+              }
+            >
+              <PlusIcon />
             </TooltipTrigger>
-            <TooltipContent side="right">New chapter</TooltipContent>
+            <TooltipPopup side="right">New chapter</TooltipPopup>
           </Tooltip>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -160,29 +161,16 @@ export function AppSidebar() {
 function ThemeSwitch() {
   const { theme, setTheme } = useTheme()
   return (
-    <ToggleGroup
-      type="single"
-      size="sm"
-      variant="segmented"
-      spacing={0.5}
+    <Segmented
+      label="Colour theme"
       value={theme}
-      onValueChange={(v) => v && setTheme(v as typeof theme)}
-      aria-label="Colour theme"
-      className="w-full"
-    >
-      <ToggleGroupItem value="light" aria-label="Light" className="flex-1">
-        <SunIcon />
-      </ToggleGroupItem>
-      <ToggleGroupItem value="dark" aria-label="Dark" className="flex-1">
-        <MoonIcon />
-      </ToggleGroupItem>
-      <ToggleGroupItem
-        value="system"
-        aria-label="Match my computer"
-        className="flex-1"
-      >
-        <MonitorIcon />
-      </ToggleGroupItem>
-    </ToggleGroup>
+      onChange={setTheme}
+      className="w-full *:flex-1"
+      options={[
+        { value: "light", title: "Light", label: <SunIcon /> },
+        { value: "dark", title: "Dark", label: <MoonIcon /> },
+        { value: "system", title: "Match my computer", label: <MonitorIcon /> },
+      ]}
+    />
   )
 }

@@ -12,15 +12,32 @@ import { COMPOSER_ID } from "@/components/note-composer"
 import { KindDot } from "@/components/note-row"
 import {
   Command,
+  CommandCollection,
   CommandDialog,
+  CommandDialogPopup,
   CommandEmpty,
   CommandGroup,
+  CommandGroupLabel,
   CommandInput,
   CommandItem,
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command"
+import type { Kind } from "@/lib/api"
 import { isActive, titleOf } from "@/lib/book"
+
+interface Entry {
+  value: string
+  label: string
+  icon?: React.ReactNode
+  kind?: Kind
+  hint?: string
+  run: () => void
+}
+interface Group {
+  value: string
+  items: Entry[]
+}
 
 /** ⌘K: jump to a chapter, find a note, or start something new. */
 export function SearchCommand({
@@ -31,95 +48,112 @@ export function SearchCommand({
   onOpenChange: (open: boolean) => void
 }) {
   const { pages, notes, go, newChapter, editNote, view } = useBookContext()
-  const active = notes.filter(isActive)
 
-  const pick = (action: () => void) => {
+  const groups: Group[] = [
+    {
+      value: "Actions",
+      items: [
+        {
+          value: "new-note",
+          label: "New note",
+          icon: <PencilLineIcon />,
+          run: () => {
+            if (view.kind !== "chapter")
+              go({ kind: "chapter", name: "general" })
+            setTimeout(() => document.getElementById(COMPOSER_ID)?.focus(), 80)
+          },
+        },
+        {
+          value: "new-chapter",
+          label: "New chapter",
+          icon: <PlusIcon />,
+          run: newChapter,
+        },
+        {
+          value: "preview",
+          label: "What helpers get",
+          icon: <ScanSearchIcon />,
+          run: () => go({ kind: "preview" }),
+        },
+        {
+          value: "forgotten",
+          label: "Forgotten notes",
+          icon: <ArchiveIcon />,
+          run: () => go({ kind: "forgotten" }),
+        },
+      ],
+    },
+    {
+      value: "Chapters",
+      items: pages.map((p) => ({
+        value: `chapter:${p.name}`,
+        label: p.title,
+        icon: <BookIcon />,
+        run: () => go({ kind: "chapter", name: p.name }),
+      })),
+    },
+    {
+      value: "Notes",
+      items: notes.filter(isActive).map((n) => ({
+        value: `note:${n.id}`,
+        label: n.why ? `${n.text} — ${n.why}` : n.text,
+        kind: n.kind,
+        hint: titleOf(pages, n.page),
+        run: () => {
+          go({ kind: "chapter", name: n.page })
+          editNote(n.id)
+        },
+      })),
+    },
+  ].filter((g) => g.items.length > 0)
+
+  const pick = (entry: Entry) => {
     onOpenChange(false)
-    action()
+    entry.run()
   }
 
   return (
-    <CommandDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Search your book"
-      description="Find a note or a chapter"
-    >
-      <Command>
-        <CommandInput placeholder="Search notes and chapters…" />
-        <CommandList>
+    <CommandDialog open={open} onOpenChange={onOpenChange}>
+      <CommandDialogPopup>
+        <Command
+          items={groups}
+          itemToStringValue={(item: unknown) => (item as Entry).label}
+        >
+          <CommandInput placeholder="Search notes and chapters…" />
           <CommandEmpty>Nothing matches.</CommandEmpty>
-          <CommandGroup heading="Actions">
-            <CommandItem
-              onSelect={() =>
-                pick(() => {
-                  if (view.kind !== "chapter")
-                    go({ kind: "chapter", name: "general" })
-                  setTimeout(
-                    () => document.getElementById(COMPOSER_ID)?.focus(),
-                    50
-                  )
-                })
-              }
-            >
-              <PencilLineIcon />
-              New note
-            </CommandItem>
-            <CommandItem onSelect={() => pick(newChapter)}>
-              <PlusIcon />
-              New chapter
-            </CommandItem>
-            <CommandItem onSelect={() => pick(() => go({ kind: "preview" }))}>
-              <ScanSearchIcon />
-              What helpers get
-            </CommandItem>
-            <CommandItem onSelect={() => pick(() => go({ kind: "forgotten" }))}>
-              <ArchiveIcon />
-              Forgotten notes
-            </CommandItem>
-          </CommandGroup>
-          <CommandSeparator />
-          <CommandGroup heading="Chapters">
-            {pages.map((p) => (
-              <CommandItem
-                key={p.name}
-                value={`chapter ${p.title} ${p.name}`}
-                onSelect={() =>
-                  pick(() => go({ kind: "chapter", name: p.name }))
-                }
-              >
-                <BookIcon />
-                {p.title}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-          {active.length > 0 && (
-            <>
-              <CommandSeparator />
-              <CommandGroup heading="Notes">
-                {active.map((n) => (
-                  <CommandItem
-                    key={n.id}
-                    value={`${n.text} ${n.why ?? ""} ${n.id}`}
-                    onSelect={() =>
-                      pick(() => {
-                        go({ kind: "chapter", name: n.page })
-                        editNote(n.id)
-                      })
-                    }
-                  >
-                    <KindDot kind={n.kind} />
-                    <span className="truncate">{n.text}</span>
-                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                      {titleOf(pages, n.page)}
-                    </span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </>
-          )}
-        </CommandList>
-      </Command>
+          <CommandList>
+            {(group: Group, index: number) => (
+              <React.Fragment key={group.value}>
+                {index > 0 && <CommandSeparator />}
+                <CommandGroup items={group.items}>
+                  <CommandGroupLabel>{group.value}</CommandGroupLabel>
+                  <CommandCollection>
+                    {(entry: Entry) => (
+                      <CommandItem
+                        key={entry.value}
+                        value={entry}
+                        onClick={() => pick(entry)}
+                      >
+                        {entry.kind ? (
+                          <KindDot kind={entry.kind} className="mx-1" />
+                        ) : (
+                          entry.icon
+                        )}
+                        <span className="truncate">{entry.label}</span>
+                        {entry.hint && (
+                          <span className="ms-auto shrink-0 text-xs text-muted-foreground">
+                            {entry.hint}
+                          </span>
+                        )}
+                      </CommandItem>
+                    )}
+                  </CommandCollection>
+                </CommandGroup>
+              </React.Fragment>
+            )}
+          </CommandList>
+        </Command>
+      </CommandDialogPopup>
     </CommandDialog>
   )
 }

@@ -1,20 +1,20 @@
 import * as React from "react"
-import { toast } from "sonner"
-import { CornerDownLeftIcon } from "lucide-react"
+import { CornerDownLeftIcon, PlusIcon } from "lucide-react"
 
 import { useBookContext } from "@/components/book-context"
 import { KindDot } from "@/components/note-row"
+import { Segmented } from "@/components/segmented"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import {
   InputGroup,
   InputGroupAddon,
-  InputGroupTextarea,
+  InputGroupInput,
 } from "@/components/ui/input-group"
-import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { api, type Kind } from "@/lib/api"
 import { KIND, KINDS } from "@/lib/book"
+import { notify } from "@/lib/notify"
 
 /** Guess the kind from the words, like the terminal does. */
 function guessKind(text: string): Kind | undefined {
@@ -29,7 +29,18 @@ function guessKind(text: string): Kind | undefined {
 
 export const COMPOSER_ID = "new-note"
 
-/** Write a note straight into the chapter you're looking at. */
+export const KIND_OPTIONS = KINDS.map((k) => ({
+  value: k,
+  title: `${KIND[k].label}: ${KIND[k].hint}`,
+  label: (
+    <>
+      <KindDot kind={k} />
+      {KIND[k].label}
+    </>
+  ),
+}))
+
+/** One line to add a note to the chapter you're looking at. The "why" box shows once you start typing. */
 export function NoteComposer({
   chapter,
   chapterTitle,
@@ -43,11 +54,16 @@ export function NoteComposer({
   const [kind, setKind] = React.useState<Kind>("rule")
   const [picked, setPicked] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
+  const open = text.trim().length > 0
 
   const onText = (value: string) => {
     setText(value)
     const guess = guessKind(value)
     if (!picked && guess) setKind(guess)
+  }
+  const pick = (k: Kind) => {
+    setKind(k)
+    setPicked(true)
   }
 
   const save = async () => {
@@ -64,23 +80,24 @@ export function NoteComposer({
     setSaving(false)
     if (!result) return
     if (result.existed) {
-      toast.info("You already saved that one.")
+      notify.info("You already saved that one.")
       return
     }
     setText("")
     setWhy("")
     setKind("rule")
     setPicked(false)
+    document.getElementById(COMPOSER_ID)?.focus()
     const clash = result.similar.find((s) => s.opposite) ?? result.similar[0]
     if (clash) {
       const old = notes.find((n) => n.id === clash.note.id) ?? clash.note
-      toast.warning(
+      notify.warn(
         clash.opposite
           ? "This seems to go against an older note"
           : "This looks like an older note",
         {
           description: old.text,
-          duration: 12000,
+          timeout: 12000,
           action: {
             label: "Forget the old one",
             onClick: () => void run(() => api.forget(old.id)),
@@ -90,77 +107,59 @@ export function NoteComposer({
     }
   }
 
+  const picker = (className: string) => (
+    <Segmented
+      label="Kind of note"
+      value={kind}
+      onChange={pick}
+      options={KIND_OPTIONS}
+      className={className}
+    />
+  )
+
   return (
     <form
+      className="flex flex-col gap-1.5"
       onSubmit={(e) => {
         e.preventDefault()
         void save()
       }}
     >
-      <InputGroup className="has-[textarea:focus-visible]:ring-[3px]">
-        <InputGroupTextarea
+      <InputGroup>
+        <InputGroupInput
           id={COMPOSER_ID}
           value={text}
           onChange={(e) => onText(e.target.value)}
-          onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault()
-              void save()
-            }
-          }}
-          placeholder={`Add to ${chapterTitle}. e.g. “No purple gradients”`}
+          placeholder={`Add a note to ${chapterTitle}…`}
           aria-label={`New note for ${chapterTitle}`}
-          className="min-h-14 text-sm"
-          rows={2}
+          autoComplete="off"
         />
-        <InputGroupAddon align="block-end" className="flex-wrap gap-2 border-t">
-          <ToggleGroup
-            type="single"
-            size="sm"
-            variant="segmented"
-            spacing={0.5}
-            value={kind}
-            aria-label="Kind of note"
-            onValueChange={(v) => {
-              if (!v) return
-              setKind(v as Kind)
-              setPicked(true)
-            }}
-          >
-            {KINDS.map((k) => (
-              <ToggleGroupItem
-                key={k}
-                value={k}
-                aria-label={`${KIND[k].label}: ${KIND[k].hint}`}
-                className="px-2.5"
-              >
-                <KindDot kind={k} />
-                {KIND[k].label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-          <Input
-            value={why}
-            onChange={(e) => setWhy(e.target.value)}
-            placeholder="Why? (optional)"
-            aria-label="Why"
-            className="h-7 min-w-32 flex-1 border-transparent bg-transparent px-2 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
-          />
-          <Button type="submit" size="sm" disabled={!text.trim() || saving}>
+        <InputGroupAddon>
+          <PlusIcon />
+        </InputGroupAddon>
+        <InputGroupAddon align="inline-end">
+          {picker("max-md:hidden")}
+          <Button type="submit" size="xs" disabled={!open || saving}>
             Save
-            <Kbd
-              data-icon="inline-end"
-              className="bg-primary-foreground/15 text-primary-foreground"
-            >
+            <Kbd className="-me-1 h-4 min-w-4 bg-primary-foreground/16 text-primary-foreground">
               <CornerDownLeftIcon />
             </Kbd>
           </Button>
         </InputGroupAddon>
       </InputGroup>
+      {open && (
+        <div className="flex flex-wrap items-center gap-2 ps-1">
+          {picker("md:hidden")}
+          <Input
+            size="sm"
+            value={why}
+            onChange={(e) => setWhy(e.target.value)}
+            placeholder="Why? Optional, but it helps helpers apply it well"
+            aria-label="Why"
+            className="min-w-48 flex-1"
+          />
+        </div>
+      )}
     </form>
   )
 }

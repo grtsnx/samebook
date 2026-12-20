@@ -21,7 +21,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
-import { Toaster } from "@/components/ui/sonner"
+import { ToastProvider } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useBook, useView, type View } from "@/hooks/use-book"
 import { titleOf } from "@/lib/book"
@@ -59,61 +59,65 @@ export function App() {
 
   return (
     <BookContext.Provider value={value}>
-      <TooltipProvider delayDuration={300}>
-        <SidebarProvider>
-          <AppSidebar />
-          <SidebarInset>
-            <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 rounded-t-xl border-b bg-background/90 px-4 backdrop-blur">
-              <SidebarTrigger className="-ml-1" />
-              <span className="truncate text-sm font-medium">
-                {heading(view, book.pages)}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                className="ml-auto w-56 justify-start text-muted-foreground max-sm:w-auto"
-                onClick={() => setSearchOpen(true)}
-              >
-                <SearchIcon data-icon="inline-start" />
-                <span className="max-sm:sr-only">Search your book</span>
-                <KbdGroup className="ml-auto max-sm:hidden">
-                  <Kbd>{isMac ? "⌘" : "Ctrl"}</Kbd>
-                  <Kbd>K</Kbd>
-                </KbdGroup>
-              </Button>
-            </header>
-            <main className="mx-auto w-full max-w-3xl px-4 py-8 md:px-8 md:py-10">
-              {book.error ? (
-                <Empty>
-                  <EmptyHeader>
-                    <EmptyTitle>Can’t reach your book</EmptyTitle>
-                    <EmptyDescription>
-                      {book.error}. If you closed the terminal running{" "}
-                      <code>samebook ui</code>, start it again.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                  <Button variant="outline" onClick={() => void book.reload()}>
-                    Try again
-                  </Button>
-                </Empty>
-              ) : view.kind === "preview" ? (
-                <PreviewView />
-              ) : view.kind === "forgotten" ? (
-                <ForgottenView />
-              ) : (
-                <ChapterView name={view.name} />
-              )}
-            </main>
-          </SidebarInset>
-        </SidebarProvider>
-        <SearchCommand open={searchOpen} onOpenChange={setSearchOpen} />
-        <NewChapterDialog open={chapterOpen} onOpenChange={setChapterOpen} />
-        <NoteDialog
-          note={book.notes.find((n) => n.id === editing)}
-          onClose={() => setEditing(undefined)}
-        />
-        <Toaster position="bottom-right" />
-      </TooltipProvider>
+      <ToastProvider>
+        <TooltipProvider delay={300}>
+          <SidebarProvider>
+            <AppSidebar />
+            <SidebarInset>
+              <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 rounded-t-xl border-b bg-background/90 px-4 backdrop-blur">
+                <SidebarTrigger className="-ml-1" />
+                <span className="truncate text-sm font-medium">
+                  {heading(view, book.pages)}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-auto w-56 justify-start text-muted-foreground max-sm:w-auto"
+                  onClick={() => setSearchOpen(true)}
+                >
+                  <SearchIcon />
+                  <span className="max-sm:sr-only">Search your book</span>
+                  <KbdGroup className="ml-auto max-sm:hidden">
+                    <Kbd>{isMac ? "⌘" : "Ctrl"}</Kbd>
+                    <Kbd>K</Kbd>
+                  </KbdGroup>
+                </Button>
+              </header>
+              <main className="mx-auto w-full max-w-4xl px-4 py-5 md:px-6 md:py-6">
+                {book.error ? (
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyTitle>Can’t reach your book</EmptyTitle>
+                      <EmptyDescription>
+                        {book.error}. If you closed the terminal running{" "}
+                        <code>samebook ui</code>, start it again.
+                      </EmptyDescription>
+                    </EmptyHeader>
+                    <Button
+                      variant="outline"
+                      onClick={() => void book.reload()}
+                    >
+                      Try again
+                    </Button>
+                  </Empty>
+                ) : view.kind === "preview" ? (
+                  <PreviewView />
+                ) : view.kind === "forgotten" ? (
+                  <ForgottenView />
+                ) : (
+                  <ChapterView name={view.name} />
+                )}
+              </main>
+            </SidebarInset>
+          </SidebarProvider>
+          <SearchCommand open={searchOpen} onOpenChange={setSearchOpen} />
+          <NewChapterDialog open={chapterOpen} onOpenChange={setChapterOpen} />
+          <NoteDialog
+            note={book.notes.find((n) => n.id === editing)}
+            onClose={() => setEditing(undefined)}
+          />
+        </TooltipProvider>
+      </ToastProvider>
     </BookContext.Provider>
   )
 }

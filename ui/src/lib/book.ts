@@ -39,13 +39,13 @@ export const DEFAULT_PAGE = "general"
 export function sourceLabel(source?: string): string | undefined {
   if (!source) return undefined
   const s = source.toLowerCase()
-  if (s === "terminal") return "the terminal"
-  if (s === "samebook ui") return "this page"
+  if (s === "terminal") return "Terminal"
+  if (s === "samebook ui") return "This page"
   if (s.includes("claude")) return "Claude Code"
   if (s.includes("codex")) return "Codex"
   if (s.includes("cursor")) return "Cursor"
   if (s.includes("gemini")) return "Gemini"
-  if (s === "import") return "an import"
+  if (s === "import") return "Import"
   return source
 }
 
@@ -83,3 +83,17 @@ export const titleOf = (pages: Page[], name: string): string =>
   pages.find((p) => p.name === name)?.title ?? name
 
 export const isActive = (n: Note): boolean => !n.deleted_at && !n.superseded_by
+
+/** Compact age for lists: "now", "5m", "3h", "2d", "4w", "Mar 3". */
+export function shortAgo(iso: string): string {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000
+  if (s < 60) return "now"
+  if (s < 3600) return `${Math.floor(s / 60)}m`
+  if (s < 86400) return `${Math.floor(s / 3600)}h`
+  if (s < 604800) return `${Math.floor(s / 86400)}d`
+  if (s < 2592000) return `${Math.floor(s / 604800)}w`
+  return new Date(iso).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  })
+}

@@ -1,8 +1,8 @@
 import * as React from "react"
-import { toast } from "sonner"
 
 import { api, type Note, type Page } from "@/lib/api"
 import { DEFAULT_PAGE } from "@/lib/book"
+import { notify } from "@/lib/notify"
 
 export type View =
   | { kind: "chapter"; name: string }
@@ -84,7 +84,7 @@ export function useBook(): Book {
         await reload()
         return result
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e))
+        notify.error(e instanceof Error ? e.message : String(e))
         return undefined
       }
     },

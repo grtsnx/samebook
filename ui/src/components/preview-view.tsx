@@ -2,7 +2,7 @@ import * as React from "react"
 import { SearchIcon } from "lucide-react"
 
 import { useBookContext } from "@/components/book-context"
-import { KindDot, NoteRow } from "@/components/note-row"
+import { KindDot, NoteGroup, NoteList, NoteRow } from "@/components/note-row"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -17,7 +17,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group"
 import { api, type OpenedBook } from "@/lib/api"
-import { KINDS } from "@/lib/book"
+import { KIND, KINDS } from "@/lib/book"
 
 const EXAMPLES = [
   "make the pricing buttons look nicer",
@@ -28,10 +28,9 @@ const EXAMPLES = [
 
 /** "the task is about "button"" → the reason with the matched word picked out. */
 function Reason({ why }: { why: string }) {
-  const parts = why.split(/("[^"]+")/)
   return (
-    <span>
-      {parts.map((part, i) =>
+    <>
+      {why.split(/("[^"]+")/).map((part, i) =>
         part.startsWith('"') ? (
           <mark
             key={i}
@@ -43,7 +42,22 @@ function Reason({ why }: { why: string }) {
           part
         )
       )}
-    </span>
+    </>
+  )
+}
+
+function PageHeader({
+  title,
+  children,
+}: {
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <header className="flex flex-col gap-1">
+      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+      <p className="text-sm text-pretty text-muted-foreground">{children}</p>
+    </header>
   )
 }
 
@@ -63,38 +77,41 @@ export function PreviewView() {
   const total = result?.pages.reduce((sum, p) => sum + p.notes.length, 0) ?? 0
 
   return (
-    <div className="flex flex-col gap-8">
-      <header className="flex flex-col gap-1.5">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          What helpers get
-        </h1>
-        <p className="max-w-prose text-sm text-pretty text-muted-foreground">
-          Describe a task the way you’d ask an AI helper. This shows the
-          chapters it would be handed, and why.
-        </p>
-      </header>
+    <div className="flex flex-col gap-4">
+      <PageHeader title="What helpers get">
+        Describe a task the way you’d ask an AI helper, and see which chapters
+        it would be handed.
+      </PageHeader>
 
-      <div className="flex flex-col gap-3">
-        <InputGroup className="h-11">
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
+      <div className="flex flex-col gap-2">
+        <InputGroup>
           <InputGroupInput
             value={task}
             onChange={(e) => setTask(e.target.value)}
             placeholder="e.g. build the signup form in React"
             aria-label="Task"
             autoFocus
-            className="text-base md:text-sm"
           />
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          {result && (
+            <InputGroupAddon
+              align="inline-end"
+              className="text-xs whitespace-nowrap"
+            >
+              {result.pages.length} chapters · {total} notes
+            </InputGroupAddon>
+          )}
         </InputGroup>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted-foreground">Try</span>
           {EXAMPLES.map((ex) => (
             <Button
               key={ex}
-              variant="outline"
+              variant={task === ex ? "secondary" : "ghost"}
               size="xs"
+              className="text-muted-foreground"
               onClick={() => setTask(ex)}
             >
               {ex}
@@ -104,50 +121,30 @@ export function PreviewView() {
       </div>
 
       {result && (
-        <div className="flex flex-col gap-6">
-          <p className="text-sm text-muted-foreground">
-            {task.trim() ? "For this task" : "With no task yet"}, a helper gets{" "}
-            <span className="font-medium text-foreground">
-              {result.pages.length}{" "}
-              {result.pages.length === 1 ? "chapter" : "chapters"}
-            </span>{" "}
-            and{" "}
-            <span className="font-medium text-foreground">
-              {total} {total === 1 ? "note" : "notes"}
-            </span>
-            .
-          </p>
-          <ol className="flex flex-col gap-4">
+        <>
+          <NoteList>
             {result.pages.map(({ page, why, notes: opened }) => (
-              <li key={page.name} className="rounded-xl border">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-3">
-                  <h2 className="text-sm font-semibold">{page.title}</h2>
-                  <span className="text-xs text-muted-foreground">
-                    <Reason why={why} />
-                  </span>
-                  <Badge variant="secondary" className="ml-auto tabular-nums">
-                    {opened.length} {opened.length === 1 ? "note" : "notes"}
-                  </Badge>
-                </div>
+              <NoteGroup
+                key={page.name}
+                title={page.title}
+                meta={<Reason why={why} />}
+                count={opened.length}
+              >
                 {opened.length ? (
-                  <ul className="flex flex-col p-1">
-                    {KINDS.flatMap((k) =>
-                      opened.filter((n) => n.kind === k)
-                    ).map((n) => (
-                      <NoteRow key={n.id} note={n} readOnly />
-                    ))}
-                  </ul>
+                  KINDS.flatMap((k) => opened.filter((n) => n.kind === k)).map(
+                    (n) => <NoteRow key={n.id} note={n} readOnly />
+                  )
                 ) : (
-                  <p className="px-4 py-3 text-sm text-muted-foreground">
+                  <li className="px-3 py-2 text-sm text-muted-foreground">
                     Nothing saved here yet.
-                  </p>
+                  </li>
                 )}
-              </li>
+              </NoteGroup>
             ))}
-          </ol>
+          </NoteList>
           {result.closed.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              <span>Not opened, but the helper knows they exist:</span>
+              <span>Not opened (the helper can ask for them):</span>
               {result.closed.map((p) => (
                 <Badge key={p.name} variant="outline">
                   {p.title}
@@ -155,7 +152,7 @@ export function PreviewView() {
               ))}
             </div>
           )}
-        </div>
+        </>
       )}
       <Legend />
     </div>
@@ -164,19 +161,13 @@ export function PreviewView() {
 
 function Legend() {
   return (
-    <p className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-4 text-xs text-muted-foreground">
-      <span className="inline-flex items-center gap-1.5">
-        <KindDot kind="rule" /> Rule: always do this
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <KindDot kind="like" /> Like: my taste
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <KindDot kind="avoid" /> Avoid: never do this
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <KindDot kind="decision" /> Decision: already decided
-      </span>
+    <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {KINDS.map((k) => (
+        <span key={k} className="inline-flex items-center gap-1.5">
+          <KindDot kind={k} />
+          {KIND[k].label}: {KIND[k].hint.toLowerCase()}
+        </span>
+      ))}
     </p>
   )
 }
@@ -190,18 +181,13 @@ export function ForgottenView() {
     )
 
   return (
-    <div className="flex flex-col gap-8">
-      <header className="flex flex-col gap-1.5">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Forgotten notes
-        </h1>
-        <p className="max-w-prose text-sm text-pretty text-muted-foreground">
-          Helpers no longer see these. Bring one back and every helper sees it
-          again.
-        </p>
-      </header>
+    <div className="flex flex-col gap-4">
+      <PageHeader title="Forgotten">
+        Helpers no longer see these. Bring one back and every helper sees it
+        again.
+      </PageHeader>
       {!loading && gone.length === 0 ? (
-        <Empty className="border border-dashed">
+        <Empty className="border border-dashed py-10">
           <EmptyHeader>
             <EmptyTitle>Nothing forgotten</EmptyTitle>
             <EmptyDescription>
@@ -210,11 +196,13 @@ export function ForgottenView() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <ul className="flex flex-col">
-          {gone.map((n) => (
-            <NoteRow key={n.id} note={n} showChapter />
-          ))}
-        </ul>
+        <NoteList>
+          <ul className="divide-y">
+            {gone.map((n) => (
+              <NoteRow key={n.id} note={n} showChapter />
+            ))}
+          </ul>
+        </NoteList>
       )}
     </div>
   )

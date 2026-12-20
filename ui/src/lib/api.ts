@@ -10,7 +10,7 @@ import type {
   PageChanges,
 } from "@core/types.ts"
 
-export type { AddResult, Kind, Note, OpenedBook, Opens, Page }
+export type { AddResult, Kind, Note, OpenedBook, Opens, Page, PageChanges }
 
 const meta = (name: string): string =>
   document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content ?? ""

@@ -352,7 +352,7 @@ bun run ui:build # rebuild the browser page after changing ui/
 | `src/sync.ts` | Sharing through git |
 | `src/importer.ts` | Reading existing rule files |
 | `src/ui.ts` | The small local server behind the browser page |
-| `ui/` | The browser page: React, Tailwind and shadcn/ui. Built into `ui/dist`, which is committed |
+| `ui/` | The browser page: React, Tailwind and [coss ui](https://coss.com/ui) (Base UI components, added with the shadcn CLI). Built into `ui/dist`, which is committed |
 | `src/cli/` | The terminal: colours, layouts and the step-by-step questions |
 | `src/types.ts` | Shared types |
 | `bin/samebook.ts` | The `samebook` command |
