@@ -303,16 +303,31 @@ async function home(store: Store, first?: string[]): Promise<void> {
 
   const leave = takeOver();
   try {
-    let map = first?.[0] === 'memory' ? new MapView(mapContent(store)) : undefined;
-    let body: string | undefined = first?.[0] === 'ui' ? `\n ${await showPage(first.slice(1))}` : await screen(), atHome = !first;
+    let map: MapView | undefined, body: string | undefined, atHome = false;
+    const goHome = async (): Promise<void> => { body = await screen(); atHome = true; };
+    /** Asks where they want to see the map, then opens it there. */
+    const openMemory = async (rest: string[]): Promise<void> => {
+      const { choose } = await import('../src/cli/menu.ts');
+      const here = { label: 'Here in the terminal', args: [] }, browser = { label: 'In my browser', args: ['ui', 'map'] };
+      clearScreen();
+      print(`\n ${c.bold('Where do you want to see your memory map?')}\n`);
+      const pick = await choose([here, browser]);
+      if (pick === here) map = new MapView(mapContent(store));
+      else if (pick === browser) body = `\n ${await showPage(rest, true)}`;
+      else await goHome();
+    };
+
+    if (first?.[0] === 'memory') await openMemory(first.slice(1));
+    else if (first?.[0] === 'ui') body = `\n ${await showPage(first.slice(1))}`;
+    else await goHome();
     for (;;) {
       const entry = await ask({ commands, history, reader, body, map, snow: atHome && isSnowing(), example: map ? 'Type /add, or move around with the arrows' : 'Never use purple gradients' });
       if (!entry) return;
-      atHome = entry === 'home';
       const spot = map?.spot;
       const wasMap = !!map;
       map = undefined;
-      if (entry === 'home') { body = await screen(); continue; }
+      atHome = false;
+      if (entry === 'home') { await goHome(); continue; }
       if (entry === 'picked') {
         if ('note' in spot!) {
           clearScreen();
@@ -335,7 +350,7 @@ async function home(store: Store, first?: string[]): Promise<void> {
       if (name === 'all') { body = typed + everything; continue; }
       const command = find(name);
       const wantsHelp = rest.some((x) => x === '--help' || x === '-h');
-      if (!wantsHelp && command?.names[0] === 'memory') { map = new MapView(mapContent(store)); continue; }
+      if (!wantsHelp && command?.names[0] === 'memory') { await openMemory(rest); continue; }
       if (!wantsHelp && command?.names[0] === 'ui') { body = `${typed} ${await showPage(rest, wasMap)}`; continue; }
       if (!command || wantsHelp || (SHOWS.includes(command.names[0]!) && !['new', 'update'].includes(rest[0] ?? ''))) {
         body = typed + await shown(args);
@@ -589,10 +604,11 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
   },
   {
     names: ['memory', 'map'], group: 'Everyday', usage: 'samebook memory', summary: 'see everything your AI tools know, as a map',
-    details: `You're in the middle, with your chapters around you and a dot for each note.
-Move with the arrow keys. Press enter on a note to change or forget it.
+    details: `Asks where you want to see it: in the terminal or in your browser.
+You're in the middle, with your chapters around you and a dot for each note.
+In the terminal, move with the arrow keys. Press enter on a note to change or forget it.
 
-samebook ui map              the same map in your browser, where you can pull it around`,
+samebook ui map              straight to the one in your browser`,
     run({ store }) {
       if (interactive() && !insideWindow()) return home(store, ['memory']);
       print(renderNotes(store.list(), store.pages(), { guides: placeGuides(store) }));

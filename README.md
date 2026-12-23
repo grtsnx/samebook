@@ -114,7 +114,11 @@ From then on, your AI tools are told to check the book before they start anythin
 samebook memory
 ```
 
-The map opens right in your terminal. Inside Samebook, type `/memory`.
+Inside Samebook, type `/memory`.
+
+It asks where you want to see your map: **here in the terminal** or **in your browser**.
+
+### In the terminal
 
 <img src="docs/terminal/memory.png" alt="The memory map in the terminal: You in the middle, chapters around it, and a dot for each note" width="820">
 
@@ -123,13 +127,15 @@ The map opens right in your terminal. Inside Samebook, type `/memory`.
 - **Press <kbd>Enter</kbd>** on a note to change or forget it.
 - **Hollow dots** are things your AI noticed. Nothing follows them until you put them in a chapter.
 
-Want the bigger map you saw at the top? Type `/ui` while you're on the map, or run:
+### In your browser
+
+This is the bigger map you saw at the top. To go straight to it, run:
 
 ```bash
 samebook ui map
 ```
 
-That one opens in your browser. Pull anything around and it bounces back. You can keep typing in Samebook while it's open.
+Pull anything around and it bounces back. You can keep typing in Samebook while it's open.
 
 ## Check your code against your rules
 
