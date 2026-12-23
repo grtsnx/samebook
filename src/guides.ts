@@ -159,6 +159,15 @@ export function updateGuidesInBackground(): void {
 const PERSONAL = "The user's saved rules win over a guide. If they ask to change a guide, don't edit its file, new versions replace it: " +
   'save the change with samebook_remember (or run: samebook rule "<change>" -p <chapter>), naming the guide.';
 
+/**
+ * Said last, right after the message a guide is for. A line at the start of the chat is easy to skip, most of all
+ * when an app tells its AI to think less.
+ */
+export const formatReadFirst = (guides: PlacedGuide[]): string => guides.map((g) =>
+  `STOP. This message is for the ${g.title} guide (${g.about}), and you haven't read it yet. Your very first step must be to open and read all of ${g.path}. ` +
+  `Don't ask a question, look for other tools, draw or answer before that. The guide says how to do each of those. If you can't open the file, call samebook_recall with pages ["${g.name}"]. ` +
+  'Skip this only if the message has nothing to do with that.').join('\n');
+
 /** What a helper is told about the guides. */
 export const formatGuides = (guides: PlacedGuide[]): string => guides.length ? [
   ...guides.map((g) => `[Guide: ${g.title} v${g.version}, a page in ${g.chapterTitle}] For ${g.about}. Before a task like that, read all of ${g.path} and follow it. ` +

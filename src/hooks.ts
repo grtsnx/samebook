@@ -12,7 +12,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { backUpIfDue } from './auto-backup.ts';
-import { formatGuides, placeGuides, updateGuidesInBackground } from './guides.ts';
+import { formatGuides, formatReadFirst, placeGuides, updateGuidesInBackground, type PlacedGuide } from './guides.ts';
 import { listSkills, skillsHint, skillsLine } from './skills.ts';
 import { formatCompact, openStore, samebookHome, type Store } from './store.ts';
 import { LEARNING_PAGE, type OpenedBook } from './types.ts';
@@ -58,6 +58,7 @@ function momentOf(event: string | undefined): Moment {
 interface Seen {
   pages: Record<string, string>; // page name -> newest change it had when shown
   guides?: Record<string, string>; // guide name -> version shown
+  toRead?: string[]; // guides the last message was for, that a step can still be held for
   skills?: string[]; // skills already pointed out
   at?: number; // how big the chat was when all the rules were last given
   size?: number; // how big it is now, when we have to count it ourselves
@@ -152,6 +153,13 @@ function grewPast(limit: number, from: number, size: number, file: string | null
   } finally { closeSync(chat); }
 }
 
+/** Whether the AI opened this guide in this chat. Its file name shows up in the step that opened it. */
+function hasRead(guide: PlacedGuide, file: string | null | undefined): boolean {
+  if (!file || !existsSync(file) || statSync(file).size > MOST_TO_READ) return false;
+  return readFileSync(file, 'utf8').split('\n').some((line) => /"(?:tool_use|function_call|tool_call)"/.test(line)
+    && (line.includes(guide.file) || (line.includes('samebook_recall') && line.includes(`"${guide.name}"`))));
+}
+
 const LOOKS = new Set(['cat', 'cd', 'cut', 'diff', 'du', 'echo', 'file', 'grep', 'head', 'jq', 'ls', 'nl', 'pwd', 'rg', 'sort', 'stat', 'tail', 'tree', 'uniq', 'wc', 'which']);
 const GIT_LOOKS = new Set(['blame', 'diff', 'log', 'show', 'status']);
 /** Connected tools named for looking something up, like "notion-get-users", or for the AI's own to-do list. */
@@ -197,6 +205,7 @@ export function contextFor(store: Store, input: HookInput, app?: HookApp): strin
   if (moment === 'start') tidySessions();
   const topic = moment === 'prompt' ? input.prompt : moment === 'act' ? actionWords(input.tool_input) : undefined;
   let book = store.open({ folder, topic });
+  const about = new Set(book.pages.filter((entry) => !/^(?:always open|you are working in)/.test(entry.why)).map((entry) => entry.page.name));
   // Small book: treat it as one piece. It's all handed over at the start, and after that
   // any change anywhere in it is passed on with the next message.
   const whole = store.open({ pages: store.pages().map((p) => p.name).filter((name) => name !== LEARNING_PAGE) });
@@ -216,7 +225,12 @@ export function contextFor(store: Store, input: HookInput, app?: HookApp): strin
   }
   const placed = placeGuides(store);
   const newGuides = old ? placed : placed.filter((g) => seen.guides?.[g.name] !== g.version);
-  if (moment === 'act' && !fresh.length && !(old && newGuides.length)) {
+  // A guide is for this message when the message opened the guide's chapter.
+  const isFor = (g: PlacedGuide): boolean => moment === 'prompt' ? about.has(g.page) : moment === 'act' && !!seen.toRead?.includes(g.name);
+  const unread = placed.filter((g) => isFor(g) && !hasRead(g, input.transcript_path));
+  seen.toRead = moment === 'prompt' ? unread.map((g) => g.name) : undefined;
+  const readFirst = formatReadFirst(unread);
+  if (moment === 'act' && !fresh.length && !readFirst && !(old && newGuides.length)) {
     if (old) seen.at = size;
     writeSeen(session, seen);
     return '';
@@ -232,13 +246,13 @@ export function contextFor(store: Store, input: HookInput, app?: HookApp): strin
   const skills = fitting.map((s) => `An installed skill that may fit this message: ${s.name}. To use it, read ${s.path} first.`).join('\n');
   const rules = (header: string, closed: OpenedBook['closed']): string =>
     fresh.length || closed.length ? cap(`${header}\n${formatCompact({ pages: fresh, closed }, { closed: closed.length > 0 })}`) : '';
-  if (moment === 'act') return joinLines(HOLD, guides, rules(HEADER, []));
-  if (!old) return joinLines(guides, rules(MORE_HEADER, []), skills);
+  if (moment === 'act') return joinLines(HOLD, guides, rules(HEADER, []), readFirst);
+  if (!old) return joinLines(guides, rules(MORE_HEADER, []), skills, readFirst);
 
   const total = store.list().filter((n) => n.page !== LEARNING_PAGE).length;
   return joinLines(checkLine(total, newGuides.map((g) => `${g.title} v${g.version}`)), guides, skillsLine(installed.length), skills, total
     ? rules(HEADER, book.closed)
-    : "The user's Samebook (saved likes and rules) is empty so far. Save lasting preferences they state with samebook_remember.");
+    : "The user's Samebook (saved likes and rules) is empty so far. Save lasting preferences they state with samebook_remember.", readFirst);
 }
 
 /** Wrap the text the way each app expects. */

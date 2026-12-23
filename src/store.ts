@@ -145,10 +145,12 @@ function checkKind(kind: unknown): asserts kind is Kind {
 // ---- word matching (clashes and topics) -------------------------------------
 const STOP = new Set(('the a an and or but to of in on for with is are be it this that use using always never ' +
   "not no do dont don't prefer i we my our you your should must avoid like when than over all any make add " +
-  'new page task work about from into').split(' '));
+  'new page task work about from into what how who why where which people see look feel time').split(' '));
+/** Short words that do say what a message is about. Other words this short, like "at", don't. */
+const SHORT = new Set(['ui', 'ux', 'db', 'js', 'ts', 'qa', 'ci']);
 const NEG = /\b(never|don'?t|do not|avoid|no|not|stop|without|instead of)\b/i;
 export const words = (s: string): Set<string> => new Set(s.toLowerCase().replace(/[^a-z0-9#+.\s-]/g, ' ').split(/[\s-]+/)
-  .map((w) => w.replace(/^[.]+|[.]+$/g, '')).filter((w) => w.length > 2 && !STOP.has(w)));
+  .map((w) => w.replace(/^[.]+|[.]+$/g, '')).filter((w) => (w.length > 2 || SHORT.has(w)) && !STOP.has(w)));
 // "buttons" -> "button", "styles" -> "style", "fixes" -> "fix", "categories" -> "category".
 const stem = (w: string): string => {
   if (w.length <= 3) return w;

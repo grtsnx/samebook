@@ -7,7 +7,7 @@ export const STARTER_PAGES: NewPage[] = [
   {
     name: 'design',
     title: 'Design',
-    about: 'Look and feel: colors, colours, gradients, shadows, themes, dark mode, layout, spacing, typography, fonts, buttons, icons, UI, UX, styling, animation, branding, logos, mockups',
+    about: 'Look and feel: website, homepage, landing page, screens, redesign, colors, colours, gradients, shadows, themes, dark mode, layout, spacing, typography, fonts, buttons, icons, UI, UX, styling, animation, branding, logos, mockups',
   },
   {
     name: 'coding',
@@ -35,7 +35,8 @@ export const STARTER_PAGES: NewPage[] = [
 
 /** Starter descriptions from earlier versions, upgraded when `samebook starter` runs again. */
 const OLD_ABOUTS: Record<string, string[]> = {
-  design: ['Look and feel: colors, layout, spacing, typography, fonts, buttons, icons, UI, UX, styling, animation, branding, mockups'],
+  design: ['Look and feel: colors, layout, spacing, typography, fonts, buttons, icons, UI, UX, styling, animation, branding, mockups',
+    'Look and feel: colors, colours, gradients, shadows, themes, dark mode, layout, spacing, typography, fonts, buttons, icons, UI, UX, styling, animation, branding, logos, mockups'],
 };
 
 /** Add any starter chapters the book doesn't have yet. Returns the ones added. */

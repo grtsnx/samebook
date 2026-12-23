@@ -837,6 +837,45 @@ test('guides: connect once, helpers are told, and a new version reaches a chat a
   }
 });
 
+test('guides: a message for one asks to read it first, until it is read', async () => {
+  const { contextFor } = await import('../src/hooks.ts');
+  const { connectGuide } = await import('../src/guides.ts');
+  const { addStarterPages } = await import('../src/starter.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const repo = guideRepo();
+    repo.publish('0.1.0', 'Talk first');
+    const guide = await connectGuide(repo.dir), store = openStore(), chat = join(tmp(), 'chat.jsonl');
+    addStarterPages(store);
+    writeFileSync(chat, '');
+    const step = (hook_event_name: string, more: object = {}): string => contextFor(store, { hook_event_name, session_id: 'r', transcript_path: chat, ...more }, 'claude');
+    const says = (prompt: string): string => step('UserPromptSubmit', { prompt });
+    const draw = (): string => step('PreToolUse', { tool_name: 'mcp__pencil__execute', tool_input: { code: 'x' } });
+    step('SessionStart');
+
+    // only messages that are about design ask for it
+    for (const prompt of ['what time is it in Lagos', 'fix the login bug', 'write the README', 'how do people see this?']) expect(says(prompt)).not.toContain('STOP.');
+    for (const prompt of ["let's work on this project, the ui", 'make the landing page nicer', 'I want to design the website for this product']) {
+      const said = says(prompt);
+      expect(said).toContain('STOP. This message is for the Taste guide');
+      expect(said.trimEnd().split('\n').at(-1)).toContain(guide.path); // the last thing the AI reads
+    }
+
+    // drawing without reading it is held, once
+    expect(draw()).toContain('STOP.');
+    expect(draw()).toBe('');
+
+    // once it's been opened, Samebook stops asking
+    says('make the ui blue');
+    writeFileSync(chat, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: guide.path } }] } }) + '\n');
+    expect(draw()).toBe('');
+    expect(says('make the ui red')).not.toContain('STOP.');
+  } finally {
+    process.env.SAMEBOOK_HOME = prev;
+  }
+});
+
 test('guides: repos that are not guides, or point outside themselves, are refused', async () => {
   const { guideUrl, connectGuide, listGuides, parseManifest } = await import('../src/guides.ts');
   const prev = process.env.SAMEBOOK_HOME;
