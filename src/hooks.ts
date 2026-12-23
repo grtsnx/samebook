@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { formatGuides, listGuides, updateGuidesInBackground } from './guides.ts';
 import { formatCompact, openStore, samebookHome, type Store } from './store.ts';
 import type { OpenedBook } from './types.ts';
+import { VERSION } from './version.ts';
 
 export const HOOK_APPS = ['claude', 'codex', 'gemini', 'cursor'] as const;
 export type HookApp = (typeof HOOK_APPS)[number];
@@ -78,6 +79,11 @@ function pageVersion(store: Store, name: string, pageUpdated: string): string {
 const HEADER = "The user's saved rules (Samebook). Follow them:";
 const MORE_HEADER = 'More of the user\'s saved rules (Samebook) for this message:';
 
+/** Lets the user ask, in any chat, whether this helper really has the book. */
+const checkLine = (notes: number, guides: string[]): string =>
+  'If the user says "samebook check", run nothing and reply with only this list: ' +
+  `Samebook v${VERSION} is connected; ${notes} saved note${notes === 1 ? '' : 's'}; guides: ${guides.join(', ') || 'none'}.`;
+
 const joinLines = (...parts: string[]): string => parts.filter(Boolean).join('\n');
 
 function cap(text: string): string {
@@ -115,7 +121,7 @@ export function contextFor(store: Store, input: HookInput): string {
     const total = store.list().length;
     const rules = total ? cap(`${HEADER}\n${formatCompact({ pages: fresh, closed: book.closed })}`)
       : "The user's Samebook (saved likes and rules) is empty so far. Save lasting preferences they state with samebook_remember.";
-    return joinLines(guides, rules);
+    return joinLines(checkLine(total, newGuides.map((g) => `${g.title} v${g.version}`)), guides, rules);
   }
   const more = fresh.length ? cap(`${MORE_HEADER}\n${formatCompact({ pages: fresh, closed: [] }, { closed: false })}`) : '';
   return joinLines(guides, more);

@@ -128,7 +128,13 @@ export function updateGuidesInBackground(): void {
   child.unref();
 }
 
+/** How a user makes a guide their own: as notes in their book, which new versions can't overwrite. */
+const PERSONAL = "The user's saved rules win over a guide. If they ask to change a guide, don't edit its file, new versions replace it: " +
+  'save the change with samebook_remember (or run: samebook rule "<change>" -p <chapter>), naming the guide.';
+
 /** What a helper is told about the guides. */
-export const formatGuides = (guides: Guide[]): string => guides.map((g) =>
-  `[Guide: ${g.title} v${g.version}] For ${g.about}. Before a task like that, read all of ${g.path} and follow it. ` +
-  `If you can't open the file, call samebook_recall with pages ["${g.name}"].`).join('\n');
+export const formatGuides = (guides: Guide[]): string => guides.length ? [
+  ...guides.map((g) => `[Guide: ${g.title} v${g.version}] For ${g.about}. Before a task like that, read all of ${g.path} and follow it. ` +
+    `If you can't open the file, call samebook_recall with pages ["${g.name}"].`),
+  PERSONAL,
+].join('\n') : '';

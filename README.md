@@ -68,7 +68,10 @@ It takes a few minutes. You'll paste some commands into the Terminal, the app on
 
 6. Restart any AI tool you had open.
 
-To check that it worked, run `samebook doctor`. You'll see a tick next to each tool that's connected.
+### Check that it worked
+
+- **In any AI tool:** start a new chat and type `samebook check`. It should say that Samebook is connected, and list your guides.
+- **In the Terminal:** type the same thing. You'll see a tick next to each tool that's connected.
 
 > [!IMPORTANT]
 > **Using Codex?** The next time you open it, it'll ask you to review some new hooks. Hooks are how Samebook hands your rules to Codex, so say yes.
@@ -152,7 +155,9 @@ samebook connect taste
 
 You'll see `Connected Taste` and its version. In your next chat, your AI will know about it and read it when you ask for a design.
 
-New versions arrive on their own. Samebook checks for one each time you start a chat.
+- **New versions arrive on their own.** Samebook looks for one each time you start a chat.
+- **You can change any rule.** Tell your AI: "Change this in Taste for me: phone headlines should be 34px."
+- **Your changes always win.** They're saved in your own book, so a new version won't wipe them out.
 
 ```bash
 samebook guides             # see what you have, and which version
@@ -262,7 +267,7 @@ samebook chapter rm writing                       # its notes move to General
 
 ```bash
 samebook starter          # add the ready-made chapters
-samebook doctor           # check that it's all connected and working
+samebook check            # check that it's all connected and working
 samebook import           # bring in rules you already wrote elsewhere
 samebook backups          # list daily backups
 samebook backups restore 2026-12-19
@@ -323,12 +328,12 @@ Your book is saved in `~/.samebook` on your own computer. It never leaves unless
 | What you see | What to do |
 |---|---|
 | `command not found: samebook` | Close the Terminal and open it again. If that doesn't help, install Bun and Samebook again. |
-| Your AI ignores your rules | Run `samebook doctor`. If something has a cross, run `samebook connect all` and restart that AI tool. |
+| Your AI ignores your rules | Run `samebook check`. If something has a cross, run `samebook connect all` and restart that AI tool. |
 | Everything has a tick, but it still ignores them | Tell your AI: "check my Samebook". |
 | You removed a note by accident | Run `samebook undo`. For an older one, run `samebook restore` and pick it. |
 | You lost a lot of notes | Run `samebook backups` to see the dates, then `samebook backups restore <date>`. |
 
-Still stuck? [Open an issue](https://github.com/grtsnx/samebook/issues) and tell me what happened. You can paste what `samebook doctor` says, but check it for anything private first.
+Still stuck? [Open an issue](https://github.com/grtsnx/samebook/issues) and tell me what happened. You can paste what `samebook check` says, but check it for anything private first.
 
 To remove Samebook from your AI tools, run `samebook disconnect all`. Your book stays on your computer in case you change your mind.
 

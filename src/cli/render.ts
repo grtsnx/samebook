@@ -128,7 +128,7 @@ export function renderHome(opts: {
   const icon = (h: HelperState): string => (h.state === 'ok' ? c.green('✓') : h.state === 'partial' ? c.yellow('!') : h.state === 'off' ? c.red('✗') : dim('-'));
   const present = helpers.filter((h) => h.state !== 'missing');
   out.push(`  ${title('Helpers')}   ${present.map((h) => `${icon(h)} ${h.label}`).join('   ') || dim('none found')}`);
-  if (helpers.some((h) => h.state === 'off' || h.state === 'partial')) out.push(`              ${c.yellow('Something needs fixing:')} ${cmd('samebook doctor')}`);
+  if (helpers.some((h) => h.state === 'off' || h.state === 'partial')) out.push(`              ${c.yellow('Something needs fixing:')} ${cmd('samebook check')}`);
   out.push(`  ${title('Sharing')}   ${syncOn ? c.green('on') : dim('off · this computer only')}`);
 
   out.push('', `  ${title('Try')}`,

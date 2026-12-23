@@ -434,7 +434,7 @@ Helpers follow what a guide says and get its new versions by themselves, so only
     },
   },
   {
-    names: ['doctor', 'check', 'status'], group: 'Setup and care', usage: 'samebook doctor', summary: 'check that everything works',
+    names: ['check', 'doctor', 'status'], group: 'Setup and care', usage: 'samebook check', summary: 'check that everything works',
     run: ({ store }) => doctor(store),
   },
   {
@@ -640,6 +640,12 @@ async function doctor(store: Store): Promise<void> {
     const parts = [mark(st.plug, 'plug'), mark(st.hooks, 'hooks'), mark(st.reminder, 'reminder')].filter(Boolean).join(dim('  ·  '));
     line(st.plug && st.hooks !== false && st.problems.length === 0, `${label}${parts}${st.problems.length ? c.yellow(`  (${st.problems.join('; ')})`) : ''}`);
   }
+
+  const { listGuides } = await import('../src/guides.ts');
+  print('\n' + title('Guides'));
+  const guides = listGuides();
+  for (const g of guides) line(true, `${g.title} ${dim(`v${g.version}`)}`);
+  if (!guides.length) line(null, 'none yet');
 
   print('\n' + title('Sharing'));
   if (!isSyncSetUp()) line(null, `off, this computer only ${dim('· turn on with: samebook sync setup <private repo>')}`);

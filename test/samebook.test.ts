@@ -560,6 +560,8 @@ test('guides: connect once, helpers are told, and a new version reaches a chat a
     const s = openStore();
     const say = (hook_event_name: string): string => contextFor(s, { hook_event_name, session_id: 'a', cwd: '/tmp', prompt: 'hi' });
     expect(say('SessionStart')).toContain(`[Guide: Taste v0.1.0] For designing UI. Before a task like that, read all of ${guide.path}`);
+    expect(say('SessionStart')).toContain('is connected; 0 saved notes; guides: Taste v0.1.0.');
+    expect(say('SessionStart')).toContain("saved rules win over a guide");
     expect(say('UserPromptSubmit')).toBe('');
     await expect(connectGuide(repo.dir)).rejects.toThrow('already have');
 

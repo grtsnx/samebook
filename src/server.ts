@@ -11,7 +11,7 @@ import { sync, syncSoon, isSyncSetUp } from './sync.ts';
 import { KINDS, OPENS, errorMessage } from './types.ts';
 import { VERSION } from './version.ts';
 
-const INSTRUCTIONS = `Samebook is the user's book of likes and rules, shared by all their AI helpers, split into chapters (general, design, coding...). The relevant chapters are usually given to you automatically; if not, call samebook_recall. Save lasting preferences the user states with samebook_remember. If it reports a clash, ask the user which wins. When unsure (is it lasting or just for this task? which chapter? what does a vague rule mean?), ask the user one short question before saving. Never save secrets.`;
+const INSTRUCTIONS = `Samebook is the user's book of likes and rules, shared by all their AI helpers, split into chapters (general, design, coding...). The relevant chapters are usually given to you automatically; if not, call samebook_recall. Save lasting preferences the user states with samebook_remember. If it reports a clash, ask the user which wins. When unsure (is it lasting or just for this task? which chapter? what does a vague rule mean?), ask the user one short question before saving. Never save secrets. If the user says "samebook check", call samebook_recall and say whether it worked and which guides it lists, with their versions.`;
 
 const text = (t: string): CallToolResult => ({ content: [{ type: 'text', text: t }] });
 const fail = (e: unknown): CallToolResult => ({ content: [{ type: 'text', text: `Error: ${errorMessage(e)}` }], isError: true });
