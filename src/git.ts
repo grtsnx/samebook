@@ -10,7 +10,7 @@ const run = promisify(execFile);
 
 /** Runs git without ever stopping to ask for a password. */
 export async function git(args: string[], cwd: string): Promise<string> {
-  const r = await run('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60_000 });
+  const r = await run('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60_000, maxBuffer: 64_000_000 });
   return r.stdout.trim();
 }
 

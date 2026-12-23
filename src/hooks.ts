@@ -130,8 +130,16 @@ const actionWords = (toolInput: unknown): string =>
 /** A picture in the chat file: a very long run of letters that means little reading for the AI. */
 const PICTURE = /[A-Za-z0-9+/=]{2000,}/g;
 const MOST_TO_READ = 30_000_000;
+/**
+ * Claude Code also keeps its own records in the chat file, like lists of tools. After it shortens a chat they're
+ * bigger than the chat itself, so only what was said or done is counted.
+ */
+function saidIn(chat: string, app: HookApp | undefined): string {
+  const said = app === 'claude' ? chat.split('\n').filter((line) => /"type":"(?:user|assistant)"/.test(line)) : [];
+  return said.length ? said.join('\n') : chat;
+}
 /** Whether more than `limit` bytes of words were added to the chat since `from`. */
-function grewPast(limit: number, from: number, size: number, file: string | null | undefined): boolean {
+function grewPast(limit: number, from: number, size: number, file: string | null | undefined, app: HookApp | undefined): boolean {
   const added = size - from;
   if (added <= limit) return false;
   if (!file || !existsSync(file) || added > MOST_TO_READ) return true;
@@ -139,17 +147,21 @@ function grewPast(limit: number, from: number, size: number, file: string | null
   try {
     const buffer = Buffer.alloc(added);
     const read = readSync(chat, buffer, 0, added, from);
-    return buffer.toString('latin1', 0, read).replace(PICTURE, '').length > limit;
+    return saidIn(buffer.toString('latin1', 0, read), app).replace(PICTURE, '').length > limit;
   } finally { closeSync(chat); }
 }
 
 const LOOKS = new Set(['cat', 'cd', 'cut', 'diff', 'du', 'echo', 'file', 'grep', 'head', 'jq', 'ls', 'nl', 'pwd', 'rg', 'sort', 'stat', 'tail', 'tree', 'uniq', 'wc', 'which']);
 const GIT_LOOKS = new Set(['blame', 'diff', 'log', 'show', 'status']);
 /** Connected tools named for looking something up, like "notion-get-users", or for the AI's own to-do list. */
-const LOOKUP_TOOL = /^(?:check|describe|fetch|find|get|list|query|read|screenshot|search|view|wait)(?:[-_]|$)|todo|update_plan/i;
+const LOOKUP_TOOL = /^(?:app[-_])?(?:check|describe|fetch|find|get|list|query|read|screenshot|search|view|wait)(?:[-_]|$)|todo|update_plan/i;
+/** What a screen or browser tool is told to do, when that only looks. */
+const LOOKING = /^(?:screenshot|zoom|scroll|scroll_to|wait|hover|inspect)$/;
 /** True for a step that plainly only reads. Anything unsure counts as a change. */
 export function onlyLooks(tool: string, toolInput: unknown): boolean {
   if (/^mcp/i.test(tool)) {
+    const { action } = (toolInput ?? {}) as { action?: unknown };
+    if (typeof action === 'string' && LOOKING.test(action)) return true;
     // Some servers put their own name in front: "mcp__notion__notion-get-users".
     const [name = '', server = ''] = tool.split(/__|:/).reverse();
     return LOOKUP_TOOL.test(name.startsWith(server) ? name.slice(server.length).replace(/^[-_]/, '') : name);
@@ -190,7 +202,7 @@ export function contextFor(store: Store, input: HookInput, app?: HookApp): strin
   if (formatCompact(whole).length <= SMALL_BOOK_CHARS) book = whole;
 
   const size = chatSize(input, seen);
-  const old = moment === 'start' || seen.at === undefined || size < seen.at || grewPast(OLD_AT[moment], seen.at, size, input.transcript_path);
+  const old = moment === 'start' || seen.at === undefined || size < seen.at || grewPast(OLD_AT[moment], seen.at, size, input.transcript_path, app);
 
   const fresh: OpenedBook['pages'] = [];
   for (const entry of book.pages) {

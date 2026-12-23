@@ -8,15 +8,17 @@ import { fileURLToPath } from 'node:url';
 import {
   openStore, samebookHome, pageName, titleFrom, findNote, guessPage, backupsDir, listBackups, looksSecret, DEFAULT_PAGE, type Store,
 } from '../src/store.ts';
-import { KINDS, LEARNING_PAGE, isKind, errorMessage, type Kind, type NoteChanges, type Page, type Similar } from '../src/types.ts';
+import { KINDS, LEARNING_PAGE, isKind, errorMessage, type Kind, type Note, type NoteChanges, type Page, type Similar } from '../src/types.ts';
 import { VERSION } from '../src/version.ts';
 import { c, cmd, dim, dot, interactive, ok, bad, shortPath, skip, title, KIND_WORD } from '../src/cli/style.ts';
 import { insideWindow, matchWindow } from '../src/cli/black.ts';
+import { MapView, type MapContent, type Spot } from '../src/cli/map.ts';
 import { placeGuides } from '../src/guides.ts';
 import { listSkills, SKILLS_PAGE, skillsFor } from '../src/skills.ts';
-import { findReaders, understand } from '../src/cli/understand.ts';
+import { findReaders, type Reader } from '../src/ai.ts';
+import { understand } from '../src/cli/understand.ts';
 import type { Choice } from '../src/cli/menu.ts';
-import { renderChapters, renderHistory, renderCheck, renderHome, renderNotes, renderOpened, renderSkills, noteLine, type CheckRow, type HelperState } from '../src/cli/render.ts';
+import { renderChapters, renderHistory, renderCheck, renderHome, renderNotes, renderOpened, renderReview, renderSkills, noteLine, type CheckRow, type HelperState } from '../src/cli/render.ts';
 
 // ---- options --------------------------------------------------------------------
 const options = {
@@ -38,6 +40,7 @@ const options = {
   always: { type: 'boolean' },
   'topic-only': { type: 'boolean' },
   split: { type: 'boolean' },
+  staged: { type: 'boolean' },
   all: { type: 'boolean' },
   json: { type: 'boolean' },
   yes: { type: 'boolean', short: 'y' },
@@ -77,11 +80,8 @@ async function startSync(store: Store, url: string): Promise<void> {
   print(c.yellow('Keep that repository private: it holds your whole book.'));
 }
 
-/** Commands that open the browser page, and the part of it each one starts on. */
-const PAGE_VIEWS: Record<string, string> = { ui: '', memory: '#map' };
-
 /** The browser page, running in this process. */
-interface BrowserPage { /** opens it in the browser and says where it is */ show(command: string): string; close(): void }
+interface BrowserPage { /** opens it in the browser and says where it is */ show(onMap: boolean): string; close(): void }
 
 async function startPage(o: Opts, store?: Store): Promise<BrowserPage> {
   const port = o.port === undefined ? undefined : Number(o.port);
@@ -90,20 +90,22 @@ async function startPage(o: Opts, store?: Store): Promise<BrowserPage> {
   const { url, close } = await startUi({ port, store });
   return {
     close,
-    show(command) {
-      const address = url + (PAGE_VIEWS[command] ?? '');
+    show(onMap) {
+      const address = onMap ? `${url}#map` : url;
       openBrowser(address);
-      return ok(`${command === 'memory' ? 'Your memory map' : 'Your book'} is open at ${c.underline(address)}`);
+      return ok(`${onMap ? 'Your memory map' : 'Your book'} is open at ${c.underline(address)}`);
     },
   };
 }
 
-/** Opens the browser page. In a terminal it opens from Samebook's window, so they can keep typing. Anywhere else it runs until Ctrl+C. */
-async function openInBrowser({ o, store }: Ctx, command: string): Promise<void> {
-  if (interactive() && !insideWindow()) return home(store, [command, ...(o.port === undefined ? [] : ['--port', o.port])]);
-  print((await startPage(o, store)).show(command));
+/** `samebook ui`. In a terminal it opens from Samebook's window, so they can keep typing. Anywhere else it runs until Ctrl+C. */
+async function openInBrowser({ args, o, store }: Ctx): Promise<void> {
+  if (interactive() && !insideWindow()) return home(store, ['ui', ...args, ...(o.port === undefined ? [] : ['--port', o.port])]);
+  print((await startPage(o, store)).show(args[0] === 'map'));
   print(dim('Press Ctrl+C here to close it.'));
 }
+
+const mapContent = (store: Store): MapContent => ({ pages: store.pages(), notes: store.list(), guides: placeGuides(store), skills: listSkills().length });
 
 const dailyBackups = (): string[] =>
   listBackups().filter((f) => f.startsWith('samebook-')).map((f) => f.replace(/^samebook-|\.db$/g, ''));
@@ -284,29 +286,41 @@ async function home(store: Store, first?: string[]): Promise<void> {
   const everything = [...new Set(visible.map((x) => x.group))].map((group) =>
     [` ${title(group)}`, ...visible.filter((x) => x.group === group).map((x) => `  ${`/${x.names[0]}`.padEnd(14)}${dim(x.summary)}`)].join('\n')).join('\n\n');
   // Looking for a signed-in AI takes a second or two, so the prompt doesn't wait for it.
-  let readers: Awaited<ReturnType<typeof findReaders>> | undefined;
+  let readers: Reader[] | undefined;
   const looking = findReaders().then((found) => (readers = found));
   const reader = (): string | undefined => (readers ? readers[0]?.label : 'your AI');
   const history: string[] = [];
 
   // The browser page runs in here, so the prompt stays usable while it's open. Leaving Samebook closes it.
   let page: BrowserPage | undefined;
-  const showPage = async (command: string, rest: string[]): Promise<string> => {
+  const showPage = async (rest: string[], fromMap = false): Promise<string> => {
     try {
-      const { values } = parseArgs({ args: rest, options, allowPositionals: true });
+      const { values, positionals } = parseArgs({ args: rest, options, allowPositionals: true });
       page ??= await startPage(values, store);
-      return `${page.show(command)}\n ${dim('You can keep using Samebook here. The page closes when you leave.')}`;
+      return `${page.show(fromMap || positionals[0] === 'map')}\n ${dim('You can keep using Samebook here. The page closes when you leave.')}`;
     } catch (e) { return `${c.red('✗')} ${errorMessage(e)}`; }
   };
 
   const leave = takeOver();
   try {
-    let body: string | undefined = first ? `\n ${await showPage(first[0]!, first.slice(1))}` : await screen(), atHome = !first;
+    let map = first?.[0] === 'memory' ? new MapView(mapContent(store)) : undefined;
+    let body: string | undefined = first?.[0] === 'ui' ? `\n ${await showPage(first.slice(1))}` : await screen(), atHome = !first;
     for (;;) {
-      const entry = await ask({ commands, history, reader, body, snow: atHome && isSnowing(), example: 'Never use purple gradients' });
+      const entry = await ask({ commands, history, reader, body, map, snow: atHome && isSnowing(), example: map ? 'Type /add, or move around with the arrows' : 'Never use purple gradients' });
       if (!entry) return;
       atHome = entry === 'home';
+      const spot = map?.spot;
+      const wasMap = !!map;
+      map = undefined;
       if (entry === 'home') { body = await screen(); continue; }
+      if (entry === 'picked') {
+        if ('note' in spot!) {
+          clearScreen();
+          if (await changeNote(store, spot)) map = new MapView(mapContent(store), spot);
+          body = undefined;
+        } else body = `\n${await shown('chapter' in spot! ? ['list', spot.chapter.name] : 'guide' in spot! ? ['guides'] : ['skills'])}`;
+        continue;
+      }
       const typed = `\n ${dim(`› ${history.at(-1)}`)}\n\n`;
       let args: string[] | undefined;
       if ('words' in entry) {
@@ -321,7 +335,8 @@ async function home(store: Store, first?: string[]): Promise<void> {
       if (name === 'all') { body = typed + everything; continue; }
       const command = find(name);
       const wantsHelp = rest.some((x) => x === '--help' || x === '-h');
-      if (command && command.names[0]! in PAGE_VIEWS && !wantsHelp) { body = `${typed} ${await showPage(command.names[0]!, rest)}`; continue; }
+      if (!wantsHelp && command?.names[0] === 'memory') { map = new MapView(mapContent(store)); continue; }
+      if (!wantsHelp && command?.names[0] === 'ui') { body = `${typed} ${await showPage(rest, wasMap)}`; continue; }
       if (!command || wantsHelp || (SHOWS.includes(command.names[0]!) && !['new', 'update'].includes(rest[0] ?? ''))) {
         body = typed + await shown(args);
         continue;
@@ -334,10 +349,46 @@ async function home(store: Store, first?: string[]): Promise<void> {
   } finally { page?.close(); leave(); }
 }
 
+/** What to do with a note picked on the map. False when something went wrong, so what it said stays on screen. */
+async function changeNote(store: Store, { note }: Extract<Spot, { note: Note }>): Promise<boolean> {
+  const waiting = store.learned().find((x) => x.note.id === note.id);
+  if (waiting) {
+    await sortLearned(store, waiting, 'Back to the map');
+    return true;
+  }
+  print(`\n ${dot(note.kind)} ${c.bold(note.text)}${note.why ? `\n   ${dim(`why: ${note.why}`)}` : ''}\n`);
+  const { choose } = await import('../src/cli/menu.ts');
+  const pick = await choose([{ label: 'Change it', args: ['edit', note.id] }, { label: 'Forget it', args: ['rm', note.id] }, { label: 'Back to the map', args: [] }]);
+  if (!pick?.args.length) return true;
+  print();
+  return await runCommand(pick.args) === 0;
+}
+
+/** Shows one thing from Learning and asks where it belongs. False when they leave. */
+async function sortLearned(store: Store, { note, suggested }: { note: Note; suggested: string }, laterLabel: string): Promise<boolean> {
+  const { choose } = await import('../src/cli/menu.ts');
+  const chapter = store.page(suggested)?.title ?? titleFrom(suggested);
+  print(`\n ${dot(note.kind)} ${c.bold(note.text)} ${dim(`#${note.id}`)}${note.why ? `\n   ${dim(`why: ${note.why}`)}` : ''}`);
+  if (!interactive()) { print(`   ${dim(`may belong in ${chapter}`)}`); return true; }
+  print();
+  const put = { label: `Put it in ${chapter}`, args: [] }, other = { label: 'Choose another chapter', args: [] };
+  const drop = { label: "That's not me, forget it", args: [] }, later = { label: laterLabel, args: [] };
+  const pick = await choose([put, other, drop, later]);
+  if (!pick) return false;
+  if (pick === later) return true;
+  if (pick === drop) store.remove(note.id);
+  else {
+    const page = pick === put ? suggested : pageName(await (await import('../src/cli/prompts.ts')).askChapterName(store, 'Which chapter?', suggested));
+    print(ok(`Saved to ${title(store.page(store.keep(note.id, page).page)!.title)}`));
+  }
+  await shareChange(store);
+  return true;
+}
+
 const VERB: Record<Kind, string> = { rule: 'rule', like: 'like', avoid: 'avoid', decision: 'decide' };
 
 /** Asks their AI what plain words mean, and saves only after a yes. Gives back a command when they asked to see something. */
-async function sortWords(store: Store, readers: Awaited<ReturnType<typeof findReaders>>, words: string): Promise<string[] | undefined> {
+async function sortWords(store: Store, readers: Reader[], words: string): Promise<string[] | undefined> {
   if (looksSecret(words)) return void print(` ${c.yellow('! That looks like a password or key, so it was not sent or saved.')}`);
   if (!readers.length) return void print(` ${c.yellow('! No signed-in AI was found on this computer.')} ${dim('Use a command instead, like /add')}`);
   const { choose } = await import('../src/cli/menu.ts');
@@ -360,6 +411,28 @@ async function sortWords(store: Store, readers: Awaited<ReturnType<typeof findRe
   print();
   for (const n of result.notes) await runCommand([VERB[n.kind], '-p', n.page, '--', n.text]);
   return undefined;
+}
+
+// ---- checking code ---------------------------------------------------------------
+/** Leaves with 1 when a rule is broken and 2 when it couldn't check, so scripts can tell them apart. */
+async function reviewChanges({ args, o, store }: Ctx): Promise<void> {
+  const { changesIn, review, rulesFor } = await import('../src/review.ts');
+  const say = (text: string): void => { if (!o.json) print(text); };
+  try {
+    const { root, changes } = await changesIn(process.cwd(), { staged: o.staged, since: args[0] });
+    const rules = rulesFor(store, root, changes);
+    const nothing = !changes.length ? 'No code changes to check.' : !rules.length ? 'None of your saved rules fit these changes.' : undefined;
+    if (nothing) return print(o.json ? JSON.stringify({ problems: [], files: changes.length, rules: rules.length, unread: [] }) : dim(nothing));
+    const readers = await findReaders();
+    if (!readers.length) throw new Error('no signed-in AI tool was found. Sign in to Claude Code, Codex, Gemini or Cursor in your terminal first');
+    say(dim(`${readers[0]!.label} is checking ${changes.length} ${changes.length === 1 ? 'file' : 'files'} against ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}. This can take a minute.`));
+    const result = await review(readers, rules, changes);
+    print(o.json ? JSON.stringify({ ...result, problems: result.problems.map(({ note, ...p }) => ({ rule: note.text, id: note.id, ...p })) }, null, 2) : renderReview(result));
+    if (result.problems.length) process.exitCode = 1;
+  } catch (e) {
+    console.error(`${c.red('✗')} Couldn't check your changes: ${errorMessage(e)}`);
+    process.exitCode = 2;
+  }
 }
 
 // ---- saving notes ---------------------------------------------------------------
@@ -511,14 +584,29 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
     },
   },
   {
-    names: ['ui', 'browser', 'web'], group: 'Everyday', usage: 'samebook ui [--port 4317]', summary: 'open your book in the browser',
-    run: (ctx) => openInBrowser(ctx, 'ui'),
+    names: ['ui', 'browser', 'web'], group: 'Everyday', usage: 'samebook ui [map] [--port 4317]', summary: 'open your book in the browser',
+    run: openInBrowser,
   },
   {
-    names: ['memory', 'map'], group: 'Everyday', usage: 'samebook memory [--port 4317]', summary: 'see everything your AI tools know, as a map',
-    details: `Opens a map in your browser. You're in the middle, with your chapters around you and a dot for each note.
-Pull anything around and it springs back. Click a dot to read, edit or forget it.`,
-    run: (ctx) => openInBrowser(ctx, 'memory'),
+    names: ['memory', 'map'], group: 'Everyday', usage: 'samebook memory', summary: 'see everything your AI tools know, as a map',
+    details: `You're in the middle, with your chapters around you and a dot for each note.
+Move with the arrow keys. Press enter on a note to change or forget it.
+
+samebook ui map              the same map in your browser, where you can pull it around`,
+    run({ store }) {
+      if (interactive() && !insideWindow()) return home(store, ['memory']);
+      print(renderNotes(store.list(), store.pages(), { guides: placeGuides(store) }));
+    },
+  },
+  {
+    names: ['review'], group: 'Everyday', usage: 'samebook review [branch] [--staged] [--json]', summary: 'check your code changes against your rules',
+    details: `Reads what you changed in this git project, and asks your AI tool whether it breaks any of your rules.
+It changes nothing. Your changes go to that AI tool. Lines that look like a password or key are hidden, and .env files are left out.
+
+samebook review              everything you haven't committed yet
+samebook review --staged     only what's ready to commit
+samebook review main         everything since the main branch`,
+    run: reviewChanges,
   },
 
   {
@@ -527,24 +615,8 @@ Pull anything around and it springs back. Click a dot to read, edit or forget it
     async run({ store }) {
       const waiting = store.learned();
       if (!waiting.length) return print(dim('Nothing to sort. Your AI tools add things here when they notice how you like to work.'));
-      const { choose } = await import('../src/cli/menu.ts');
-      for (const [i, { note, suggested }] of waiting.entries()) {
-        const chapter = store.page(suggested)?.title ?? titleFrom(suggested);
-        const why = note.why ? `\n   ${dim(`why: ${note.why}`)}` : '';
-        print(`\n ${dot(note.kind)} ${c.bold(note.text)} ${dim(`#${note.id}`)}${why}`);
-        if (!interactive()) { print(`   ${dim(`may belong in ${chapter}`)}`); continue; }
-        print();
-        const put = { label: `Put it in ${chapter}`, args: [] }, other = { label: 'Choose another chapter', args: [] };
-        const drop = { label: "That's not me, forget it", args: [] }, later = { label: 'Decide later', args: [] };
-        const pick = await choose([put, other, drop, later]);
-        if (!pick) return print(dim(` Stopped. ${waiting.length - i} still waiting.`));
-        if (pick === later) continue;
-        if (pick === drop) store.remove(note.id);
-        else {
-          const page = pick === put ? suggested : pageName(await (await import('../src/cli/prompts.ts')).askChapterName(store, 'Which chapter?', suggested));
-          print(ok(`Saved to ${title(store.page(store.keep(note.id, page).page)!.title)}`));
-        }
-        await shareChange(store);
+      for (const [i, one] of waiting.entries()) {
+        if (!await sortLearned(store, one, 'Decide later')) return print(dim(` Stopped. ${waiting.length - i} still waiting.`));
       }
       print();
     },

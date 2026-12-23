@@ -6,7 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openStore, formatOpened } from '../src/store.ts';
-import { jsonIn, readAnswer, type Understood } from '../src/cli/understand.ts';
+import { jsonIn } from '../src/ai.ts';
+import { readAnswer, type Understood } from '../src/cli/understand.ts';
 import { listGuides, newGuide, placeGuides, removeGuide } from '../src/guides.ts';
 import { onBlack } from '../src/cli/black.ts';
 import { isSnowing, withSnow } from '../src/cli/snow.ts';
@@ -21,6 +22,8 @@ import { parseRules, guessKind } from '../src/importer.ts';
 const textOf = (r: Awaited<ReturnType<Client['callTool']>>): string =>
   (r.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join('\n');
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'samebook-test-'));
+// The install script is for macOS and Linux.
+const WINDOWS = process.platform === 'win32';
 const BIN = join(import.meta.dir, '..', 'bin', 'samebook.ts');
 
 test('book starts with an always-open General page', () => {
@@ -250,6 +253,23 @@ test('cli + sync: two computers share pages and notes through a git repo', async
   cli(laptop, 'rm', id);
   cli(desktop, 'sync');
   expect(cli(desktop, 'list')).not.toContain('Rounded corners');
+}, 30_000);
+
+test('sync: when git changes line endings, like on Windows, there is still nothing new to save', () => {
+  const remote = join(tmp(), 'book.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+  const git = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'true' };
+  const cli = (home: string, ...args: string[]): void => { execFileSync(process.execPath, [BIN, ...args], { env: { ...process.env, ...git, SAMEBOOK_HOME: home }, stdio: 'pipe' }); };
+  const laptop = tmp(), desktop = tmp();
+  cli(laptop, 'add', 'Rounded corners');
+  cli(laptop, 'sync', 'setup', remote);
+  cli(desktop, 'sync', 'setup', remote);
+  cli(desktop, 'add', 'No purple gradients');
+  const saves = (): string => execFileSync('git', ['rev-list', '--count', 'main'], { cwd: remote }).toString();
+  const before = saves();
+  cli(laptop, 'sync');
+  cli(laptop, 'sync');
+  expect(saves()).toBe(before);
 }, 30_000);
 
 test('ui: pages and notes work with the token; other sites and hosts refused', async () => {
@@ -511,6 +531,28 @@ test('hooks (big book): a step that needs an unread chapter is held for it', asy
   }
 });
 
+test("hooks: Claude Code's own records in the chat file don't make the rules old", async () => {
+  const { contextFor, OLD_AT } = await import('../src/hooks.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const s = openStore(), chat = join(tmp(), 'chat.jsonl');
+    s.add({ kind: 'avoid', text: 'No purple gradients' });
+    const words = 'some words '.repeat(OLD_AT.act / 10);
+    const lines = [JSON.stringify({ type: 'user', message: { content: 'hello' } })];
+    const say = (event: string): string => {
+      writeFileSync(chat, lines.join('\n') + '\n');
+      return contextFor(s, { hook_event_name: event, session_id: 'records', cwd: '/tmp', transcript_path: chat, tool_name: 'Edit', tool_input: { file_path: '/a' } }, 'claude');
+    };
+    say('SessionStart');
+    lines.push(JSON.stringify({ type: 'user', message: { content: 'go on' } }), JSON.stringify({ type: 'attachment', attachment: { skills: words } }));
+    expect(say('PreToolUse')).toBe('');
+    lines.push(JSON.stringify({ type: 'assistant', message: { content: words } }));
+    expect(say('PreToolUse')).toContain('No purple gradients');
+    expect(say('PreToolUse')).toBe('');
+  } finally { process.env.SAMEBOOK_HOME = prev; }
+});
+
 test('hooks: reading is never held, only changes', async () => {
   const { onlyLooks } = await import('../src/hooks.ts');
   for (const command of ['ls -la', 'cat a.ts | head -5', "sed -n 1,40p src/a.ts; wc -l b", 'cd /x && git status -s', 'git diff --stat | tail -1', 'grep -rn "x" . 2>/dev/null', 'rg foo 2>&1 | sort | uniq -c']) {
@@ -521,6 +563,10 @@ test('hooks: reading is never held, only changes', async () => {
   }
   expect(onlyLooks('Write', { file_path: '/a' })).toBe(false);
   expect(onlyLooks('Edit', null)).toBe(false);
+  for (const action of ['screenshot', 'zoom', 'scroll']) expect([action, onlyLooks('mcp__browser__computer', { action })]).toEqual([action, true]);
+  for (const action of ['left_click', 'type', 'key', undefined]) expect([action, onlyLooks('mcp__browser__computer', { action })]).toEqual([action, false]);
+  expect(onlyLooks('mcp__computer-use__app_screenshot', {})).toBe(true);
+  expect(onlyLooks('mcp__computer-use__app_click', {})).toBe(false);
   for (const tool of ['mcp__notion__notion-get-users', 'mcp__x__search_docs', 'mcp__a__update_plan', 'MCP:read_page']) expect([tool, onlyLooks(tool, {})]).toEqual([tool, true]);
   for (const tool of ['mcp__pencil__execute', 'mcp__notion__notion-create-pages', 'mcp__x__delete_list', 'MCP:save']) expect([tool, onlyLooks(tool, {})]).toEqual([tool, false]);
 });
@@ -619,8 +665,9 @@ test('hooks: fast enough to run on every message', () => {
     execFileSync(process.execPath, [BIN, 'hook', 'claude'], { env,
       input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: `p${i}`, cwd: '/tmp', prompt: 'design the coding page' }) });
   }
-  expect((performance.now() - t) / 5).toBeLessThan(500);
-});
+  // Starting any program takes longer on Windows.
+  expect((performance.now() - t) / 5).toBeLessThan(WINDOWS ? 1_500 : 500);
+}, 20_000);
 
 test('connect: hook settings are added once, removed cleanly, and leave other hooks alone', async () => {
   const c = await import('../src/connect.ts');
@@ -1089,14 +1136,14 @@ test('prompt: moving and deleting inside the line', () => {
   expect(line.text).toBe('');
 });
 
-test('installer: never installs Bun without a yes', () => {
+test.skipIf(WINDOWS)('installer: never installs Bun without a yes', () => {
   const r = runInstaller(null, []);
   expect(r.code).toBe(1);
   expect(r.text).toContain('Nothing was installed');
   expect(r.bun).toBe('');
 });
 
-test('installer: installs Bun after a yes, then Samebook, then sets it up', () => {
+test.skipIf(WINDOWS)('installer: installs Bun after a yes, then Samebook, then sets it up', () => {
   const r = runInstaller(null, ['--yes']);
   expect(r.text).not.toContain('!');
   expect(r.code).toBe(0);
@@ -1104,7 +1151,7 @@ test('installer: installs Bun after a yes, then Samebook, then sets it up', () =
   expect(r.bun).toContain('samebook setup');
 });
 
-test('installer: leaves a good Bun alone, and asks before updating an old one', () => {
+test.skipIf(WINDOWS)('installer: leaves a good Bun alone, and asks before updating an old one', () => {
   const good = runInstaller('1.4.4', []);
   expect(good.code).toBe(0);
   expect(good.text).not.toContain('Bun');

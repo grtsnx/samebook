@@ -97,7 +97,7 @@ const isOwn = (dir: string): boolean => lstatSync(dir).isSymbolicLink();
 
 /** Names that work without saying where the guide lives. */
 export const knownGuides = (): string[] => [...new Set([...Object.keys(DIRECTORY), ...listGuides().map((g) => g.name)])];
-export const isGuideSource = (s: string): boolean => s.includes('/') || knownGuides().includes(s);
+export const isGuideSource = (s: string): boolean => /[\\/]/.test(s) || knownGuides().includes(s);
 
 /** "taste", "grtsnx/taste" or "github:grtsnx/taste" -> its GitHub address. Folders and full addresses are kept. */
 export const guideUrl = (source: string): string => repoUrl(Object.hasOwn(DIRECTORY, source) ? DIRECTORY[source]!.repo : source);

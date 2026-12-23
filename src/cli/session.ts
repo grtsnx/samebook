@@ -3,6 +3,7 @@
 import { emitKeypressEvents, type Key } from 'node:readline';
 import { PassThrough } from 'node:stream';
 import { goBlack, OUR_FRAME, PLAIN, setTitle, THEIR_FRAME, titleAt } from './black.ts';
+import { isDirection, type MapView } from './map.ts';
 import { withSnow } from './snow.ts';
 import { c, dim, fit } from './style.ts';
 
@@ -74,6 +75,7 @@ const WHEEL_OFF = '\x1b[?1006l\x1b[?1000l';
 const MOUSE = /\x1b\[<(\d+);\d+;\d+[Mm]/g;
 const SNOW_EVERY = 160;
 const TITLE_EVERY = 200;
+const OPEN_EVERY = 33;
 /** An open window nobody is using shouldn't keep the computer busy. */
 const MOVE_FOR = 3 * 60_000;
 
@@ -98,6 +100,8 @@ export const clearScreen = (): void => { process.stdout.write('\x1b[0m\x1b[H\x1b
 
 /** The most rows the prompt can need: two rules, the line, the open menu and the hint. */
 const PROMPT_ROWS = 3 + MENU_ROWS;
+/** The prompt with its menu closed: the box and the hint. The map gets the rest of the window. */
+const CLOSED_ROWS = 4;
 
 /** Shows the prompt at the bottom of the window and waits for one entry. Undefined when they leave with Ctrl+C. */
 export function ask(opts: {
@@ -106,17 +110,19 @@ export function ask(opts: {
   example: string;
   /** What fills the window above the prompt. Undefined keeps what a command just wrote there. */
   body?: string;
+  /** The memory map, in place of `body`. The arrow keys move on it while nothing is typed. */
+  map?: MapView;
   /** Let it snow on the empty parts. */
   snow?: boolean;
   /** The AI tool that sorts plain words, if they have one. Asked again on every key, since finding one takes a moment. */
   reader(): string | undefined;
   /** Earlier entries, oldest first. The new one is added. */
   history: string[];
-}): Promise<Entry | 'home' | undefined> {
-  const { commands, example, reader, history } = opts;
+}): Promise<Entry | 'home' | 'picked' | undefined> {
+  const { commands, example, reader, history, map } = opts;
   const { stdin, stdout } = process;
   const line = new Line();
-  const body = opts.body?.split('\n');
+  const body = map ? [] : opts.body?.split('\n');
   let picked = 0, back = history.length, needsSlash = false, scrolled = 0, tick = 0, lastKey = Date.now();
   /** Where the prompt was last drawn, for when the window changes size. */
   let drawn = { top: Infinity, columns: process.stdout.columns || 80 };
@@ -151,6 +157,7 @@ export function ask(opts: {
     let hint = HINT;
     if (command) hint = known ? known.summary : 'No command with that name. Type /all to see every one';
     else if (line.text && !line.text.startsWith('/')) hint = `enter asks ${reader()} where it goes`;
+    else if (map) hint = map.hint;
     else if (hidden(box.length + 1)) hint = '↑↓ to scroll   esc for home   ctrl+c to exit';
     else if (history.length) hint = '/ for commands   esc for home   ctrl+c to exit';
     return [...box, `  ${dim(fit(hint, wide - 2))}`];
@@ -158,11 +165,14 @@ export function ask(opts: {
 
   /** Draws the whole window in one go, so nothing flickers. */
   const paint = (): void => {
+    // The map comes first: the hint in the prompt says what you can do with what's picked on it.
+    const drawnMap = map?.draw((stdout.columns || 80) - 1, rows() - CLOSED_ROWS);
     const bottom = prompt();
     if (body) {
       const room = Math.max(0, rows() - bottom.length);
       scrolled = Math.max(0, Math.min(scrolled, hidden(bottom.length)));
-      const seen = body.slice(scrolled, scrolled + room);
+      // The map keeps its size while the menu is open, and the menu covers the end of it.
+      const seen = drawnMap?.slice(0, room) ?? body.slice(scrolled, scrolled + room);
       const above = [...seen, ...Array<string>(room - seen.length).fill('')];
       const all = [...(opts.snow ? withSnow(above, (stdout.columns || 80) - 1, tick) : above), ...bottom];
       stdout.write(`\x1b[?25l\x1b[0m\x1b[H${all.map((l) => `${l}\x1b[K`).join('\r\n')}`);
@@ -177,8 +187,9 @@ export function ask(opts: {
   };
 
   return new Promise((done) => {
-    const finish = (result: Entry | 'home' | undefined): void => {
+    const finish = (result: Entry | 'home' | 'picked' | undefined): void => {
       clearInterval(snowing);
+      clearInterval(opening);
       clearInterval(flipping);
       stdin.off('data', input);
       stdout.off('resize', paint);
@@ -200,8 +211,10 @@ export function ask(opts: {
         if (found[picked]) line.set(`/${found[picked].name}`);
         const result = entry();
         if (result) return finish(result);
+        if (map?.spot && !line.text) return finish('picked');
       } else if (name === 'tab') { if (found[picked]) line.set(`/${found[picked].name} `); }
       else if (name === 'pageup' || name === 'pagedown') scrolled += name === 'pageup' ? -page : page;
+      else if (map && !line.text && isDirection(name)) map.move(name);
       else if (name === 'up' || name === 'down') {
         const by = name === 'up' ? -1 : 1;
         if (found.length) {
@@ -243,6 +256,10 @@ export function ask(opts: {
       tick++;
       paint();
     }, SNOW_EVERY) : undefined;
+    const opening = map ? setInterval(() => {
+      if (map.tick()) paint();
+      else clearInterval(opening);
+    }, OPEN_EVERY) : undefined;
     let page = 0;
     const flipping = setInterval(() => {
       const before = titleAt(page);

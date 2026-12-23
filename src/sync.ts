@@ -58,6 +58,8 @@ export async function sync(store: Store): Promise<SyncResult> {
 
     writeFileSync(file, next);
     await git(['add', FILE]);
+    // Git on Windows can change the line endings, so the file looks different when nothing in it is.
+    if (await gitOk(['diff', '--cached', '--quiet'])) return { pulled, pushed: false };
     // Uses your own git name, so the sync history shows you (falls back if git has no name set).
     const msg = `samebook sync from ${hostname()}`;
     if (!(await gitOk(['commit', '-q', '-m', msg]))) {

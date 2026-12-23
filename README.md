@@ -114,16 +114,49 @@ From then on, your AI tools are told to check the book before they start anythin
 samebook memory
 ```
 
-This opens the map you saw at the top, in your browser. Inside Samebook, type `/memory`.
+The map opens right in your terminal. Inside Samebook, type `/memory`.
 
-You can keep typing in Samebook while the map is open. It closes when you leave.
+<img src="docs/terminal/memory.png" alt="The memory map in the terminal: You in the middle, chapters around it, and a dot for each note" width="820">
 
 - **You're in the middle,** with your chapters around you.
-- **Each dot is a note.** Point at one to read it. Click it to edit or forget it.
+- **Each dot is a note.** Move with the arrow keys, and what you're on shows under the map.
+- **Press <kbd>Enter</kbd>** on a note to change or forget it.
 - **Hollow dots** are things your AI noticed. Nothing follows them until you put them in a chapter.
-- **Pull anything around.** It bounces back.
 
-New notes appear by themselves while the map is open.
+Want the bigger map you saw at the top? Type `/ui` while you're on the map, or run:
+
+```bash
+samebook ui map
+```
+
+That one opens in your browser. Pull anything around and it bounces back. You can keep typing in Samebook while it's open.
+
+## Check your code against your rules
+
+```bash
+samebook review
+```
+
+Samebook reads what you changed in your project, and asks your AI tool whether any of it breaks your rules.
+
+<img src="docs/terminal/review.png" alt="samebook review: a purple gradient found in Hero.tsx, with the rule it breaks and how to fix it" width="720">
+
+- `samebook review` checks everything you haven't committed yet.
+- `samebook review --staged` checks only what's ready to commit.
+- `samebook review main` checks everything since the `main` branch.
+
+It never changes your code. It can miss things, so still read your code yourself.
+
+> [!NOTE]
+> Your changes go to the AI tool you're signed in to, like Claude Code or Codex. Lines that look like a password or key are hidden first, and `.env` files are left out.
+
+**Want it to check before every commit?** On a Mac or Linux, run this once in your project:
+
+```bash
+echo 'samebook review --staged' >> .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+```
+
+A commit that breaks a rule is stopped, and so is one Samebook couldn't check. To commit anyway, use `git commit --no-verify`.
 
 ## See what your AI noticed
 
@@ -328,8 +361,9 @@ samebook rm [id]                         # forget (can be undone)
 samebook undo                            # bring back the last note you forgot
 samebook history [id]
 samebook open [task words]
-samebook ui                              # your book in the browser
+samebook ui [map]                        # your book, or its map, in the browser
 samebook memory                          # everything your AI tools know, as a map
+samebook review [branch] [--staged]      # check your code changes against your rules
 samebook learning                        # sort what your AI tools noticed
 samebook skills [words]                  # agent skills on this computer
 ```
@@ -525,6 +559,8 @@ Keep anything the AI reads short. It's sent in every chat, so each word costs pe
 | `src/store.ts` | The book itself: chapters, notes, deciding what to open, clashes, history, merging |
 | `src/hooks.ts` | What the hooks hand to the AI, and remembering what it already sent, and when to send it again |
 | `src/server.ts` | The MCP server |
+| `src/review.ts` | `samebook review`: reading code changes and checking them against your rules |
+| `src/ai.ts` | Asking the AI tools on this computer a question |
 | `src/guides.ts` | Guides: connecting them and getting new versions |
 | `src/connect.ts` | Connecting to Claude Code, Codex, Cursor and Gemini |
 | `src/skills.ts` | The Agent skills chapter: finding what's installed |
@@ -537,7 +573,7 @@ Keep anything the AI reads short. It's sent in every chat, so each word costs pe
 | `install.sh` | The installer, which asks before it adds Bun |
 | `ui/` | The browser page: React, Tailwind and [coss ui](https://coss.com/ui) (Base UI components, added with the shadcn CLI). Built into `ui/dist`, which is committed |
 | `ui/src/lib/memory-map.ts` | The memory map: where everything sits, and the springs that make it bounce |
-| `src/cli/` | The terminal: colours, layouts, the full-window prompt, and asking an AI to sort what you type |
+| `src/cli/` | The terminal: colours, layouts, the full-window prompt, the memory map, and asking an AI to sort what you type |
 | `src/types.ts` | Shared types |
 | `bin/samebook.ts` | The `samebook` command |
 

@@ -1,5 +1,6 @@
 // How things look in the terminal.
 import type { PlacedGuide } from '../guides.ts';
+import type { Review } from '../review.ts';
 import type { Skill } from '../skills.ts';
 import { KINDS, type Kind, type Note, type OpenedBook, type Page } from '../types.ts';
 import { c, cmd, colorOn, dim, dot, fit, KIND_COLOR, KIND_WORD, legend, pad, shortPath, termWidth, title, width } from './style.ts';
@@ -204,4 +205,21 @@ export function renderCheck(groups: CheckRow[][]): string {
     return ` ${dim((r.label ?? '').padEnd(12))}${mark}${r.more ? ` ${r.good === false ? r.more : dim(r.more)}` : ''}`;
   };
   return ['', ...groups.filter((g) => g.length).flatMap((g, i) => [...(i ? [''] : []), ...g.map(row)]), ''].join('\n');
+}
+
+/** What `samebook review` found, file by file. */
+export function renderReview({ problems, files, rules, unread }: Review): string {
+  const out: string[] = [''];
+  for (const file of new Set(problems.map((p) => p.file))) {
+    out.push(` ${c.bold(file)}`);
+    for (const p of problems.filter((x) => x.file === file).sort((a, b) => (a.line ?? 0) - (b.line ?? 0))) {
+      out.push(`   ${dim(p.line ? `line ${p.line}`.padEnd(10) : ' '.repeat(10))}${p.problem}`);
+      if (p.fix) out.push(`   ${' '.repeat(10)}${dim(`fix: ${p.fix}`)}`);
+      out.push(`   ${' '.repeat(10)}${dot(p.note.kind)} ${dim(`${p.note.text}  #${p.note.id}`)}`, '');
+    }
+  }
+  if (unread.length) out.push(` ${c.yellow(`! Too much changed to check it all. Not checked: ${unread.join(', ')}`)}`, '');
+  const checked = `${plural(files - unread.length, 'file')} against ${plural(rules, 'rule')}`;
+  out.push(problems.length ? ` ${c.red('✗')} ${plural(problems.length, 'problem')} found. Checked ${checked}.` : ` ${c.green('✓')} No broken rules found. Checked ${checked}.`, '');
+  return out.join('\n');
 }
