@@ -37,6 +37,8 @@ export function complete(words: string[], commands: CompletableCommand[], store:
     .filter((n) => !inactive || n.deleted_at)
     .map((n) => `${n.id}:${clean(`${n.kind} · ${n.text}`)}`);
 
+  const daily = (): string[] => listBackups().filter((f) => f.startsWith('samebook-')).map((f) => `${f.replace(/^samebook-|\.db$/g, '')}:daily copy`);
+
   let out: string[] = [];
   if (!cmdName) {
     out = commands.filter((x) => x.group !== 'Hidden').map((x) => `${x.names[0]}:${clean(x.summary)}`);
@@ -46,7 +48,7 @@ export function complete(words: string[], commands: CompletableCommand[], store:
   else if (cur.startsWith('-')) out = Object.entries(FLAGS).map(([f, d]) => `${f}:${d}`);
   else if (main === 'list' || main === 'chapters') out = positional.length ? [] : chapters();
   else if (main && NOTE_COMMANDS.has(main)) out = positional.length ? [] : notes();
-  else if (main === 'restore') out = positional.length ? [] : notes(true);
+  else if (main === 'restore') out = positional.length ? [] : [...daily(), ...notes(true)];
   else if (main === 'chapter') {
     if (!positional.length) out = Object.entries(CHAPTER_SUBS).map(([s, d]) => `${s}:${d}`);
     else if (positional.length === 1 && positional[0] !== 'add') out = chapters();
@@ -54,12 +56,8 @@ export function complete(words: string[], commands: CompletableCommand[], store:
   } else if (main === 'connect' || main === 'disconnect') out = positional.length ? [] : [...HELPERS, ...knownGuides()].map((h) => `${h}:`);
   else if (main === 'help') out = positional.length ? [] : commands.filter((x) => x.group !== 'Hidden').map((x) => `${x.names[0]}:`);
   else if (main === 'sync') out = positional.length ? [] : ['setup:share through a private git repo', 'off:stop sharing'];
-  else if (main === 'backups') {
-    if (!positional.length) out = ['restore:put a backup back'];
-    else if (positional[0] === 'restore' && positional.length === 1) {
-      out = listBackups().filter((f) => f.startsWith('samebook-')).map((f) => `${f.replace(/^samebook-|\.db$/g, '')}:`);
-    }
-  } else if (main === 'completion') out = positional.length ? [] : ['zsh:', 'bash:', 'fish:', 'install:set it up for your shell'];
+  else if (main === 'share') out = chapters();
+  else if (main === 'completion') out = positional.length ? [] : ['zsh:', 'bash:', 'fish:', 'install:set it up for your shell'];
   return out.filter((x) => x.startsWith(cur));
 }
 

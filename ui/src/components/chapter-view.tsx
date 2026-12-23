@@ -1,5 +1,5 @@
 import * as React from "react"
-import { BookOpenIcon, FolderIcon, Settings2Icon } from "lucide-react"
+import { BookOpenIcon, FileTextIcon, FolderIcon, Settings2Icon } from "lucide-react"
 
 import { useBookContext } from "@/components/book-context"
 import { ChapterSheet } from "@/components/chapter-sheet"
@@ -18,7 +18,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import { KIND, KINDS, isActive, titleOf } from "@/lib/book"
 
 export function ChapterView({ name }: { name: string }) {
-  const { pages, notes, loading, go } = useBookContext()
+  const { pages, notes, guides, loading, go } = useBookContext()
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const page = pages.find((p) => p.name === name)
 
@@ -43,6 +43,7 @@ export function ChapterView({ name }: { name: string }) {
   }
 
   const mine = notes.filter((n) => n.page === page.name && isActive(n))
+  const inside = guides.filter((g) => g.page === page.name)
   const openedBy = pages.filter((p) => p.includes.includes(page.name))
   const links = (names: string[]) =>
     names.map((n, i) => (
@@ -113,6 +114,22 @@ export function ChapterView({ name }: { name: string }) {
           </div>
         )}
       </header>
+
+      {inside.map((g) => (
+        <div
+          key={g.name}
+          className="flex items-center gap-3 rounded-lg border px-4 py-3 text-sm"
+        >
+          <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="font-medium">{g.title}</span>
+          <span className="truncate text-muted-foreground">
+            A page for {g.about}
+          </span>
+          <Badge variant="secondary" className="ms-auto">
+            v{g.version}
+          </Badge>
+        </div>
+      ))}
 
       <NoteComposer chapter={page.name} chapterTitle={page.title} />
 

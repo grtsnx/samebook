@@ -36,6 +36,15 @@ async function call<T>(
 
 const page = (name: string): string => `/pages/${encodeURIComponent(name)}`
 
+/** A whole page of rules inside a chapter, such as Taste in Design. */
+export interface GuidePage {
+  name: string
+  title: string
+  version: string
+  about: string
+  page: string
+}
+
 export interface NoteInput {
   page: string
   kind: Kind
@@ -45,6 +54,7 @@ export interface NoteInput {
 
 export const api = {
   pages: () => call<Page[]>("GET", "/pages"),
+  guides: () => call<GuidePage[]>("GET", "/guides"),
   notes: (inactive = false) =>
     call<Note[]>("GET", `/notes${inactive ? "?inactive=1" : ""}`),
   addNote: (note: NoteInput) => call<AddResult>("POST", "/notes", note),

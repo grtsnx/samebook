@@ -1,33 +1,29 @@
 // Guides: longer sets of rules that someone publishes as a git repo, such as a design guide.
 // You connect one once and every AI helper is told about it. A guide has a guide.json:
-//   { "name": "taste", "title": "Taste", "version": "0.1.0", "file": "TASTE.md", "about": "designing UI" }
+//   { "name": "taste", "title": "Taste", "version": "0.1.0", "file": "TASTE.md", "about": "designing UI", "chapter": "design" }
+// It shows up as a page inside that chapter, or in General when the book has no such chapter.
 // Helpers get one short line with the file's path and read the guide only when a task needs it.
 // A guide moves to what its author published only when the version in guide.json changes.
-import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { spawn } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
-import { pageName, samebookHome } from './store.ts';
-import { errorMessage } from './types.ts';
+import { git, gitError, repoUrl } from './git.ts';
+import { pageName, samebookHome, titleFrom, type Store } from './store.ts';
+import { DEFAULT_PAGE } from './types.ts';
 
-const run = promisify(execFile);
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'samebook.ts');
 const MANIFEST = 'guide.json';
 /** Guides you can connect by name alone. */
-const DIRECTORY: Record<string, string> = { taste: 'grtsnx/taste' };
+const DIRECTORY: Record<string, { repo: string; chapter: string }> = { taste: { repo: 'grtsnx/taste', chapter: 'design' } };
 
-export interface GuideInfo { name: string; title: string; version: string; file: string; about: string }
+export interface GuideInfo { name: string; title: string; version: string; file: string; about: string; /** the chapter it belongs in */ chapter?: string }
 export interface Guide extends GuideInfo { /** full path of the guide's text */ path: string }
+/** A guide, with the chapter of this book it's a page of. */
+export interface PlacedGuide extends Guide { page: string; chapterTitle: string }
 export interface GuideUpdate { name: string; from: string; to: string; error?: string }
 
 const guidesDir = (): string => join(samebookHome(), 'guides');
-
-const git = async (args: string[], cwd: string): Promise<string> => {
-  const r = await run('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60_000 });
-  return r.stdout.trim();
-};
 
 /** Checks a guide.json. Its words are shown to AI helpers, so they must be short and on one line. */
 export function parseManifest(json: string): GuideInfo {
@@ -40,7 +36,9 @@ export function parseManifest(json: string): GuideInfo {
     }
     return v.trim();
   };
-  const info = { name: field('name', 40), title: field('title', 60), version: field('version', 40), file: field('file', 200), about: field('about', 200) };
+  const chapter = raw?.chapter === undefined ? undefined : field('chapter', 40);
+  if (chapter && pageName(chapter) !== chapter) throw new Error(`"chapter" in ${MANIFEST} can only use small letters, numbers and dashes`);
+  const info: GuideInfo = { name: field('name', 40), title: field('title', 60), version: field('version', 40), file: field('file', 200), about: field('about', 200), chapter };
   if (pageName(info.name) !== info.name) throw new Error(`"name" in ${MANIFEST} can only use small letters, numbers and dashes`);
   if (!/^\d+\.\d+\.\d+$/.test(info.version)) throw new Error(`"version" in ${MANIFEST} must look like 1.0.0`);
   return info;
@@ -63,18 +61,46 @@ export function listGuides(): Guide[] {
   });
 }
 
+/** Puts each guide in its chapter. */
+export function placeGuides(store: Store, guides: Guide[] = listGuides()): PlacedGuide[] {
+  return guides.map((g) => {
+    const chapter = g.chapter ?? (Object.hasOwn(DIRECTORY, g.name) ? DIRECTORY[g.name]!.chapter : undefined);
+    const page = (chapter && store.page(chapter)) || store.page(DEFAULT_PAGE)!;
+    return { ...g, page: page.name, chapterTitle: page.title };
+  });
+}
+
+/** Starts a guide in a new folder, and connects that folder itself, so what they write there counts at once. */
+export function newGuide(title: string, where: string, { about, chapter }: { about?: string; chapter?: string } = {}): Guide {
+  const name = pageName(title);
+  if (!name) throw new Error('a guide needs a name with letters or numbers in it');
+  const folder = join(where, name), link = join(guidesDir(), name);
+  if (existsSync(folder)) throw new Error(`there's already something at ${folder}`);
+  if (isThere(link)) throw new Error(`you already have a guide called "${name}"`);
+  const heading = title === name ? titleFrom(name) : title;
+  const info: GuideInfo = parseManifest(JSON.stringify({
+    name, title: heading, version: '0.1.0', file: 'RULES.md', about: about ?? `anything about ${name.replaceAll('-', ' ')}`, chapter,
+  }));
+  mkdirSync(folder);
+  writeFileSync(join(folder, MANIFEST), `${JSON.stringify(info, null, 2)}\n`);
+  writeFileSync(join(folder, info.file), `# ${heading}\n\nWrite one rule on each line. Say exactly what you want, with an example.\n\n- \n`);
+  mkdirSync(guidesDir(), { recursive: true });
+  symlinkSync(folder, link, 'junction');
+  return readGuide(link);
+}
+
+/** Also true for a link whose folder was moved or deleted, so it can still be taken out. */
+const isThere = (path: string): boolean => !!lstatSync(path, { throwIfNoEntry: false });
+
+/** A guide the user makes on this computer. It's their own folder, so updates must never touch it. */
+const isOwn = (dir: string): boolean => lstatSync(dir).isSymbolicLink();
+
 /** Names that work without saying where the guide lives. */
 export const knownGuides = (): string[] => [...new Set([...Object.keys(DIRECTORY), ...listGuides().map((g) => g.name)])];
 export const isGuideSource = (s: string): boolean => s.includes('/') || knownGuides().includes(s);
 
 /** "taste", "grtsnx/taste" or "github:grtsnx/taste" -> its GitHub address. Folders and full addresses are kept. */
-export function guideUrl(source: string): string {
-  if (Object.hasOwn(DIRECTORY, source)) source = DIRECTORY[source]!;
-  const local = resolve(source.replace(/^~(?=\/)/, homedir()));
-  if (existsSync(local)) return local;
-  const short = /^(?:github:)?([\w.-]+\/[\w.-]+)$/.exec(source);
-  return short ? `https://github.com/${short[1]}.git` : source;
-}
+export const guideUrl = (source: string): string => repoUrl(Object.hasOwn(DIRECTORY, source) ? DIRECTORY[source]!.repo : source);
 
 /** Adds a guide. Connecting one you already have changes nothing. */
 export async function connectGuide(source: string): Promise<Guide> {
@@ -84,7 +110,7 @@ export async function connectGuide(source: string): Promise<Guide> {
   const temp = mkdtempSync(join(guidesDir(), '.new-'));
   try {
     try { await git(['clone', '-q', '--depth', '1', '--', guideUrl(source), temp], guidesDir()); }
-    catch (e) { throw new Error(`could not get that guide: ${(e as { stderr?: string }).stderr?.trim() || errorMessage(e)}`); }
+    catch (e) { throw new Error(`could not get that guide: ${gitError(e)}`); }
     const { name } = readGuide(temp);
     const target = join(guidesDir(), name);
     if (existsSync(target)) throw new Error(`you already have a guide called "${name}". To swap it, first run: samebook disconnect ${name}`);
@@ -97,7 +123,7 @@ export async function connectGuide(source: string): Promise<Guide> {
 
 export function removeGuide(name: string): void {
   const dir = join(guidesDir(), pageName(name));
-  if (!pageName(name) || !existsSync(dir)) throw new Error(`no guide called "${name}" is connected`);
+  if (!pageName(name) || !isThere(dir)) throw new Error(`no guide called "${name}" is connected`);
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -105,6 +131,7 @@ export function removeGuide(name: string): void {
 export async function updateGuides(): Promise<GuideUpdate[]> {
   return Promise.all(listGuides().map(async ({ name, version }) => {
     const dir = join(guidesDir(), name);
+    if (isOwn(dir)) return { name, from: version, to: version };
     try {
       await git(['fetch', '-q', '--depth', '1', 'origin', 'HEAD'], dir);
       const commit = await git(['rev-parse', 'FETCH_HEAD'], dir);
@@ -115,7 +142,7 @@ export async function updateGuides(): Promise<GuideUpdate[]> {
       await git(['reset', '-q', '--hard', commit], dir);
       return { name, from: version, to: next.version };
     } catch (e) {
-      return { name, from: version, to: version, error: (e as { stderr?: string }).stderr?.trim() || errorMessage(e) };
+      return { name, from: version, to: version, error: gitError(e) };
     }
   }));
 }
@@ -133,8 +160,8 @@ const PERSONAL = "The user's saved rules win over a guide. If they ask to change
   'save the change with samebook_remember (or run: samebook rule "<change>" -p <chapter>), naming the guide.';
 
 /** What a helper is told about the guides. */
-export const formatGuides = (guides: Guide[]): string => guides.length ? [
-  ...guides.map((g) => `[Guide: ${g.title} v${g.version}] For ${g.about}. Before a task like that, read all of ${g.path} and follow it. ` +
+export const formatGuides = (guides: PlacedGuide[]): string => guides.length ? [
+  ...guides.map((g) => `[Guide: ${g.title} v${g.version}, a page in ${g.chapterTitle}] For ${g.about}. Before a task like that, read all of ${g.path} and follow it. ` +
     `If you can't open the file, call samebook_recall with pages ["${g.name}"].`),
   PERSONAL,
 ].join('\n') : '';

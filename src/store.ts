@@ -5,14 +5,18 @@ import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
-  KINDS, KIND_TITLES, DEFAULT_PAGE, isKind, isOpens,
+  KINDS, KIND_TITLES, DEFAULT_PAGE, LEARNING_PAGE, isKind, isOpens,
   type AddResult, type HistoryEntry, type Kind, type ListOptions, type NewNote, type NewPage, type Note,
   type NoteChanges, type OpenRequest, type OpenedBook, type Page, type PageChanges, type Similar,
+  errorMessage,
 } from './types.ts';
 
 export { KINDS, KIND_TITLES, DEFAULT_PAGE };
 
 export const samebookHome = (): string => process.env.SAMEBOOK_HOME || join(homedir(), '.samebook');
+
+/** A whole book, as it's saved in a file. */
+export interface BookData { pages: Page[]; notes: Note[] }
 
 /** Rows as SQLite stores them. */
 interface NoteRow {
@@ -27,8 +31,36 @@ interface PageRow {
 export function openStore(dir: string = samebookHome()): Store {
   mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(join(dir, 'samebook.db'));
-  db.exec('PRAGMA journal_mode = WAL');
+  // Several AI tools can open a new book at the same moment, so they wait for each other.
   db.exec('PRAGMA busy_timeout = 5000');
+  useWal(db);
+  const store = new Store(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    createTables(db);
+    store.ensureGeneral();
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  dailyBackup(db, dir);
+  return store;
+}
+
+/** Lets readers and a writer work together. SQLite doesn't wait its turn for this one setting, so we try again. */
+function useWal(db: DatabaseSync): void {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try { db.exec('PRAGMA journal_mode = WAL'); return; }
+    catch (e) {
+      if (Date.now() > deadline || !/locked|busy/i.test(errorMessage(e))) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
+
+function createTables(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pages (
     name TEXT PRIMARY KEY, title TEXT NOT NULL, about TEXT, opens TEXT NOT NULL DEFAULT 'topic',
     folders TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)`);
@@ -39,10 +71,6 @@ export function openStore(dir: string = samebookHome()): Store {
   // Upgrade books made by older versions.
   const pageCols = new Set((db.prepare('PRAGMA table_info(pages)').all() as unknown as { name: string }[]).map((c) => c.name));
   if (!pageCols.has('includes')) db.exec("ALTER TABLE pages ADD COLUMN includes TEXT NOT NULL DEFAULT '[]'");
-  const store = new Store(db);
-  store.ensureGeneral();
-  dailyBackup(db, dir);
-  return store;
 }
 
 // ---- backups --------------------------------------------------------------------
@@ -83,7 +111,7 @@ const cleanTags = (tags: string[] | string | undefined): string[] =>
 /** "Email Writing!" -> "email-writing" */
 export const pageName = (s: string): string =>
   String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-const titleFrom = (name: string): string => name.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+export const titleFrom = (name: string): string => name.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 
 export const normFolder = (p: string): string => resolve(String(p)).replace(/[\\/]+$/, '');
 const inFolder = (folder: string, root: string): boolean => folder === root || folder.startsWith(root + sep);
@@ -136,6 +164,9 @@ function overlap(a: string, b: string): { score: number; shared: string[] } {
   const shared = [...A].filter((w) => B.has(w));
   return { score: shared.length / Math.min(A.size, B.size), shared };
 }
+
+/** Starts the tag that says which chapter something in Learning may belong in. */
+const FOR = 'for:';
 
 // ---- the store --------------------------------------------------------------
 export class Store {
@@ -256,7 +287,7 @@ export class Store {
     const f = folder ? normFolder(folder) : null;
     const topicWords = new Set([...words(topic ?? '')].map(stem));
     const askedNames = new Set(asked.map(pageName));
-    const all = this.pages();
+    const all = this.pages().filter((p) => p.name !== LEARNING_PAGE || askedNames.has(LEARNING_PAGE));
     const byName = new Map(all.map((p) => [p.name, p]));
     const notesOf = new Map(all.map((p) => [p.name, this.list({ pages: [p.name] })]));
     const why = new Map<string, string>();
@@ -327,7 +358,7 @@ export class Store {
   similar(text: string, { excludeId, kind }: { excludeId?: string; kind?: Kind } = {}): Similar[] {
     const neg = kind === 'avoid' || NEG.test(text);
     return this.list()
-      .filter((n) => n.id !== excludeId)
+      .filter((n) => n.id !== excludeId && n.page !== LEARNING_PAGE)
       .map((n) => {
         const { score, shared } = overlap(text, n.text);
         const opposite = neg !== (n.kind === 'avoid' || NEG.test(n.text));
@@ -362,6 +393,29 @@ export class Store {
         history: [...old.history, this.#snapshot(old, `replaced by ${id}`)] });
     }
     return { note: this.get(id)!, existed: false, similar, replaced: old, newPage: created ? pg : undefined };
+  }
+
+  // ---------- learning ----------
+  /** Puts something a helper noticed in Learning, with the chapter it may belong in. Undefined if the user already has it or said no. */
+  learn({ page, ...note }: NewNote): Note | undefined {
+    const known = this.list({ inactive: true }).some((n) => n.text.toLowerCase() === String(note.text).trim().toLowerCase());
+    if (known) return undefined;
+    if (!this.page(LEARNING_PAGE)) this.addPage({ name: LEARNING_PAGE, about: 'What your AI tools noticed, waiting for you to sort' });
+    return this.add({ ...note, page: LEARNING_PAGE, tags: [`${FOR}${pageName(page ?? guessPage(this, note.text))}`] }).note;
+  }
+
+  /** What's waiting in Learning, with the chapter each one may belong in. */
+  learned(): { note: Note; suggested: string }[] {
+    return this.list({ pages: [LEARNING_PAGE] }).map((note) => ({
+      note, suggested: note.tags.find((t) => t.startsWith(FOR))?.slice(FOR.length) || guessPage(this, note.text),
+    }));
+  }
+
+  /** Makes something from Learning a real note. */
+  keep(id: string, page: string): Note {
+    const note = this.get(id);
+    if (note?.page !== LEARNING_PAGE) throw new Error(`nothing in Learning has the id ${id}`);
+    return this.update(id, { page, tags: note.tags.filter((t) => !t.startsWith(FOR)) });
   }
 
   list({ pages, kind, query, inactive = false }: ListOptions = {}): Note[] {
@@ -420,7 +474,7 @@ export class Store {
 
   // ---------- syncing ----------
   /** Everything, including torn-out pages and forgotten notes. */
-  dump(): { pages: Page[]; notes: Note[] } {
+  dump(): BookData {
     return {
       pages: this.pages({ inactive: true }).sort((a, b) => a.name.localeCompare(b.name)),
       notes: this.list({ inactive: true }).sort((a, b) => a.id.localeCompare(b.id)),
@@ -430,20 +484,13 @@ export class Store {
   /** Merge a book from another computer. Newest change wins. */
   merge(data: unknown): { added: number; changed: number } {
     let added = 0, changed = 0;
-    const d = (data ?? {}) as { pages?: unknown[]; notes?: unknown[] };
-    for (const raw of d.pages ?? []) {
-      const r = raw as Partial<Page> | null;
-      if (!r?.name || !r.title || !r.created_at || !r.updated_at) continue;
-      const p: Page = { ...(r as Page), opens: isOpens(r.opens) ? r.opens : 'topic',
-        folders: Array.isArray(r.folders) ? r.folders : [], includes: Array.isArray(r.includes) ? r.includes : [] };
+    const { pages, notes } = readBook(data);
+    for (const p of pages) {
       const mine = this.#pageRow(p.name);
       if (!mine) { this.#writePage(p); added++; }
       else if (p.updated_at > mine.updated_at) { this.#writePage(p); changed++; }
     }
-    for (const raw of d.notes ?? []) {
-      const r = raw as Partial<Note> | null;
-      if (!r?.id || !r.text || !r.page || !isKind(r.kind) || !r.created_at || !r.updated_at) continue;
-      const n: Note = { ...(r as Note), tags: cleanTags(r.tags), history: Array.isArray(r.history) ? r.history : [] };
+    for (const n of notes) {
       const mine = this.get(n.id);
       if (!mine) { this.#write(n); added++; }
       else if (n.updated_at > mine.updated_at) { this.#write(n); changed++; }
@@ -451,6 +498,52 @@ export class Store {
     }
     return { added, changed };
   }
+
+  /** Go back to an older book, all or nothing. What changes back counts as a new change, so it also reaches other computers. */
+  restoreFrom(data: unknown): void {
+    const { pages, notes } = readBook(data);
+    const same = (a: object, b: object): boolean => JSON.stringify({ ...a, updated_at: '' }) === JSON.stringify({ ...b, updated_at: '' });
+    const newest = (a: string, b: string): string => after(a > b ? a : b);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const p of pages) {
+        const mine = this.pages({ inactive: true }).find((x) => x.name === p.name);
+        if (!mine) this.#writePage(p);
+        else if (!same(p, mine)) this.#writePage({ ...p, updated_at: newest(p.updated_at, mine.updated_at) });
+      }
+      for (const n of notes) {
+        const mine = this.get(n.id);
+        if (!mine) this.#write(n);
+        else if (!same(n, mine)) this.#write({ ...n, updated_at: newest(n.updated_at, mine.updated_at) });
+      }
+      const keptPages = new Set(pages.map((p) => p.name)), keptNotes = new Set(notes.map((n) => n.id));
+      for (const n of this.list()) if (!keptNotes.has(n.id)) this.remove(n.id);
+      for (const p of this.pages()) {
+        if (keptPages.has(p.name) || p.name === DEFAULT_PAGE) continue;
+        const t = after(p.updated_at);
+        this.#writePage({ ...p, updated_at: t, deleted_at: t });
+      }
+      for (const n of this.list()) this.ensurePage(n.page);
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+}
+
+/** The usable pages and notes in a saved book. Damaged entries are left out. */
+function readBook(data: unknown): BookData {
+  const d = (data ?? {}) as { pages?: unknown[]; notes?: unknown[] };
+  const pages = (d.pages ?? []).flatMap((raw): Page[] => {
+    const r = raw as Partial<Page> | null;
+    if (!r?.name || !r.title || !r.created_at || !r.updated_at) return [];
+    return [{ ...(r as Page), opens: isOpens(r.opens) ? r.opens : 'topic',
+      folders: Array.isArray(r.folders) ? r.folders : [], includes: Array.isArray(r.includes) ? r.includes : [] }];
+  });
+  const notes = (d.notes ?? []).flatMap((raw): Note[] => {
+    const r = raw as Partial<Note> | null;
+    if (!r?.id || !r.text || !r.page || !isKind(r.kind) || !r.created_at || !r.updated_at) return [];
+    return [{ ...(r as Note), tags: cleanTags(r.tags), history: Array.isArray(r.history) ? r.history : [] }];
+  });
+  return { pages, notes };
 }
 
 // ---- plain text an AI helper (or a person) can read -------------------------

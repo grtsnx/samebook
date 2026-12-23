@@ -21,6 +21,8 @@ export const OPENS = ['always', 'topic'] as const;
 export type Opens = (typeof OPENS)[number];
 
 export const DEFAULT_PAGE = 'general';
+/** Where AI helpers put what they noticed. It waits here until the user sorts it, and is never followed as a rule. */
+export const LEARNING_PAGE = 'learning';
 
 export const isKind = (k: unknown): k is Kind => typeof k === 'string' && (KINDS as readonly string[]).includes(k);
 export const isOpens = (o: unknown): o is Opens => typeof o === 'string' && (OPENS as readonly string[]).includes(o);

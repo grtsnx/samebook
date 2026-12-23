@@ -59,7 +59,7 @@ function pathsOk(command: unknown, args: unknown): boolean {
 
 // ---- reminder block ---------------------------------------------------------------
 export const NUDGE = `<!-- samebook:start -->
-Follow my saved rules from Samebook (call samebook_recall if they weren't given to you). Save lasting preferences I state with samebook_remember.
+Before you do anything, follow my saved rules from Samebook (call samebook_recall first if they weren't given to you). Save lasting preferences I state with samebook_remember.
 <!-- samebook:end -->`;
 // Also matches blocks left by the old name (samepage).
 const NUDGE_RE = /\n*<!-- same(?:book|page):start -->[\s\S]*?<!-- same(?:book|page):end -->\n*/g;
@@ -92,13 +92,15 @@ const hasNudge = (file: string | null): boolean | null =>
   file ? existsSync(file) && readFileSync(file, 'utf8').includes('<!-- samebook:start -->') : null;
 
 // ---- hooks in JSON settings (Claude Code, Gemini) ----------------------------------
+/** The moments we hook into, each with the tools it's for ('' for all). */
+export type Events = Record<string, string>;
 interface HookGroup { matcher?: string; hooks?: { type?: string; command?: string; [k: string]: unknown }[]; [k: string]: unknown }
 
 /** Settings with our hooks on the given events (other hooks untouched; running twice changes nothing). */
-export function withJsonHooks(cfg: Json, events: string[], command: string, extra: Json = {}): Json {
+export function withJsonHooks(cfg: Json, events: Events, command: string, extra: Json = {}): Json {
   const next = withoutJsonHooks(cfg);
   const hooks = { ...(next.hooks as Record<string, HookGroup[]> | undefined) };
-  for (const e of events) hooks[e] = [...(hooks[e] ?? []), { hooks: [{ type: 'command', command, ...extra }] }];
+  for (const [e, matcher] of Object.entries(events)) hooks[e] = [...(hooks[e] ?? []), { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, ...extra }] }];
   return { ...next, hooks };
 }
 /** Settings with our hooks taken out. */
@@ -116,15 +118,16 @@ export function withoutJsonHooks(cfg: Json): Json {
   if (Object.keys(hooks).length) out.hooks = hooks; else delete out.hooks;
   return out;
 }
-const hasJsonHooks = (cfg: Json, events: string[]): boolean => events.every((e) =>
+const hasJsonHooks = (cfg: Json, events: Events): boolean => Object.keys(events).every((e) =>
   ((cfg.hooks as Record<string, HookGroup[]> | undefined)?.[e] ?? []).some((g) => (g.hooks ?? []).some((h) => isOurHook(h.command))));
 
 // ---- hooks in Cursor's hooks.json --------------------------------------------------
+const CURSOR_EVENTS: Events = { sessionStart: '', preCompact: '', preToolUse: '^(Write|Edit|StrReplace|Delete|Shell|Task|MCP.*)$' };
 interface CursorHook { command?: string; [k: string]: unknown }
 export function withCursorHooks(cfg: Json, command: string): Json {
   const next = withoutCursorHooks(cfg);
   const hooks = { ...(next.hooks as Record<string, CursorHook[]> | undefined) };
-  hooks.sessionStart = [...(hooks.sessionStart ?? []), { command, timeout: 10 }];
+  for (const [e, matcher] of Object.entries(CURSOR_EVENTS)) hooks[e] = [...(hooks[e] ?? []), { command, ...(matcher ? { matcher } : {}), timeout: 10 }];
   return { version: 1, ...next, hooks };
 }
 export function withoutCursorHooks(cfg: Json): Json {
@@ -152,11 +155,14 @@ export function stripTomlBlock(src: string, name: string = NAME): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
 }
 const TOML_HOOKS_RE = /\n*# samebook-hooks:start[\s\S]*?# samebook-hooks:end\n*/g;
-export const withoutTomlHooks = (src: string): string => src.replace(TOML_HOOKS_RE, '\n\n').trimEnd() + '\n';
+/** Codex sometimes rewrites its settings file and drops our markers, so our hooks are also found by their command. */
+const TOML_HOOK_RE = /\n*\[\[hooks\.(\w+)\]\]\n(?:matcher = .*\n)?\[\[hooks\.\1\.hooks\]\]\ntype = "command"\ncommand = .*samebook\.ts.* hook codex.*(?=\n|$)/g;
+export const withoutTomlHooks = (src: string): string =>
+  src.replace(TOML_HOOKS_RE, '\n\n').replace(TOML_HOOK_RE, '\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
 export function withTomlHooks(src: string, command: string): string {
   const block = ['# samebook-hooks:start (added by "samebook connect"; remove with "samebook disconnect")',
-    ...['SessionStart', 'UserPromptSubmit'].flatMap((e) => [
-      `[[hooks.${e}]]`, `[[hooks.${e}.hooks]]`, 'type = "command"', `command = '${command}'`, '']),
+    ...Object.entries(CODEX_EVENTS).flatMap(([e, matcher]) => [
+      `[[hooks.${e}]]`, ...(matcher ? [`matcher = '${matcher}'`] : []), `[[hooks.${e}.hooks]]`, 'type = "command"', `command = '${command}'`, '']),
     '# samebook-hooks:end'].join('\n');
   return withoutTomlHooks(src) + '\n' + block + '\n';
 }
@@ -165,7 +171,9 @@ export function withTomlHooks(src: string, command: string): string {
 const claudeJson = join(home, '.claude.json');
 const claudeSettings = join(home, '.claude', 'settings.json');
 const claudeNudge = join(home, '.claude', 'CLAUDE.md');
-const CLAUDE_EVENTS = ['SessionStart', 'UserPromptSubmit'];
+// Every tool that changes something. Reading and searching are never held.
+const CLAUDE_EVENTS: Events = { SessionStart: '', UserPromptSubmit: '', SubagentStart: '', PreToolUse: '^(Edit|Write|NotebookEdit|Bash|PowerShell|Agent|Task|mcp__.*)$' };
+const CODEX_EVENTS: Events = { SessionStart: '', UserPromptSubmit: '', SubagentStart: '', PreToolUse: '^(apply_patch|Bash|mcp__.*)$' };
 const claudeMcp = (args: string[]): void => { execFileSync('claude', ['mcp', ...args], { stdio: 'ignore' }); };
 const claude: Tool = {
   name: 'claude', hooksWhere: '~/.claude/settings.json', nudgeFile: claudeNudge,
@@ -179,7 +187,7 @@ const claude: Tool = {
   disconnect() {
     try { claudeMcp(['remove', '--scope', 'user', NAME]); } catch { /* not there */ }
     const cfg = readJson(claudeSettings);
-    if (hasJsonHooks(cfg, CLAUDE_EVENTS.slice(0, 1)) || hasJsonHooks(cfg, CLAUDE_EVENTS.slice(1))) writeJson(claudeSettings, withoutJsonHooks(cfg));
+    if (JSON.stringify(withoutJsonHooks(cfg)) !== JSON.stringify(cfg)) writeJson(claudeSettings, withoutJsonHooks(cfg));
     removeNudge(claudeNudge);
   },
   status() {
@@ -201,6 +209,7 @@ const codex: Tool = {
     src = withoutTomlHooks(src);
     backup(codexFile);
     const block = `\n[mcp_servers.${NAME}]\ncommand = ${JSON.stringify(CMD.command)}\nargs = ${JSON.stringify(CMD.args)}\n`;
+    mkdirSync(dirname(codexFile), { recursive: true });
     writeFileSync(codexFile, withTomlHooks(src + block, hookCommand('codex')));
     addNudge(codexNudge);
   },
@@ -217,7 +226,7 @@ const codex: Tool = {
     const problems: string[] = [];
     const m = src.match(/\[mcp_servers\.samebook\]\ncommand = (".*")\nargs = (\[.*\])/);
     if (m?.[1] && m[2] && !pathsOk(JSON.parse(m[1]), JSON.parse(m[2]))) problems.push('the plug points at files that moved');
-    return { plug: !!m, hooks: src.includes('# samebook-hooks:start'), reminder: hasNudge(codexNudge), problems };
+    return { plug: !!m, hooks: Object.keys(CODEX_EVENTS).every((e) => src.includes(`[[hooks.${e}]]`)) && src.includes('# samebook-hooks:start'), reminder: hasNudge(codexNudge), problems };
   },
 };
 
@@ -253,17 +262,17 @@ function jsonApp(name: 'cursor' | 'gemini', mcpFile: string, nudgeFile: string |
 }
 
 const geminiSettings = join(home, '.gemini', 'settings.json');
-const GEMINI_EVENTS = ['SessionStart', 'BeforeAgent'];
+const GEMINI_EVENTS: Events = { SessionStart: '', BeforeAgent: '', PreCompress: '', BeforeTool: '^(write_file|replace|run_shell_command|mcp_.*)$' };
 const gemini = jsonApp('gemini', geminiSettings, join(home, '.gemini', 'GEMINI.md'), geminiSettings,
   (cfg) => withJsonHooks(cfg, GEMINI_EVENTS, hookCommand('gemini'), { name: 'samebook', timeout: 10_000 }),
   withoutJsonHooks, (cfg) => hasJsonHooks(cfg, GEMINI_EVENTS));
 
 const cursorHooks = join(home, '.cursor', 'hooks.json');
 // Cursor keeps its global "User Rules" inside the app, not in a file, so it gets no reminder file.
-// Cursor can only add context when a chat starts (not on each message).
+// Cursor can add context when a chat starts and before an action, but not on each message.
 const cursor = jsonApp('cursor', join(home, '.cursor', 'mcp.json'), null, cursorHooks,
   (cfg) => withCursorHooks(cfg, hookCommand('cursor')), withoutCursorHooks,
-  (cfg) => ((cfg.hooks as Record<string, CursorHook[]> | undefined)?.sessionStart ?? []).some((h) => isOurHook(h.command)));
+  (cfg) => Object.keys(CURSOR_EVENTS).every((e) => ((cfg.hooks as Record<string, CursorHook[]> | undefined)?.[e] ?? []).some((h) => isOurHook(h.command))));
 
 export const TOOLS: Record<string, Tool> = { claude, codex, cursor, gemini };
 export const LABELS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini' };
@@ -290,8 +299,8 @@ export function run(action: Action, names: string[]): void {
     console.log(dim('  (or type /hooks inside Codex). Until then Codex still uses the plug and the reminder.'));
   }
   if (picked.includes('cursor') && TOOLS.cursor?.found()) {
-    console.log(`\n  ${c.cyan('Cursor:')} hooks hand over your book when a chat starts. For best results also paste this into`);
+    console.log(`\n  ${c.cyan('Cursor:')} your book is handed over when a chat starts, and again before it acts. For best results also paste this into`);
     console.log(`  ${c.bold('Cursor > Settings > Rules > User Rules')}:`);
-    console.log('  "Follow my saved rules from Samebook (call samebook_recall with the folder and topic at the start of a task). Save lasting preferences I state with samebook_remember."');
+    console.log('  "Before you do anything, follow my saved rules from Samebook (call samebook_recall with the folder and topic first). Save lasting preferences I state with samebook_remember."');
   }
 }

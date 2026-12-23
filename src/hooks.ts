@@ -1,17 +1,20 @@
-// Hooks: the AI app itself runs `samebook hook <app>` when a chat starts and when you send a
-// message, and hands the right pages of the book to the AI. The AI no longer has to remember
-// to open the book.
+// Hooks: the AI app itself runs `samebook hook <app>` when a chat starts, when you send a message
+// and right before the AI acts. The AI no longer has to remember to open the book.
+//
+// In a long chat, rules from the start drift far behind the newest work and stop being followed.
+// So they're handed over again once enough has happened. If the AI is about to act on old rules,
+// that one step is held, the rules are given as the reason, and the AI runs the step again.
 //
 // Rules this file follows:
-//   - It must be fast (it runs on every message) and must never block or break a chat.
-//     Any error means: print nothing useful, exit 0.
-//   - It doesn't repeat itself: pages already handed over in this chat are skipped,
-//     unless they changed since.
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+//   - It must be fast, and must never break a chat. Any error means: say nothing, exit 0.
+//   - A step is only held after we've saved that the rules were given, so it can't be held twice.
+//   - It doesn't repeat itself while the rules are still recent.
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatGuides, listGuides, updateGuidesInBackground } from './guides.ts';
+import { formatGuides, placeGuides, updateGuidesInBackground } from './guides.ts';
+import { listSkills, skillsHint, skillsLine } from './skills.ts';
 import { formatCompact, openStore, samebookHome, type Store } from './store.ts';
-import type { OpenedBook } from './types.ts';
+import { LEARNING_PAGE, type OpenedBook } from './types.ts';
 import { VERSION } from './version.ts';
 
 export const HOOK_APPS = ['claude', 'codex', 'gemini', 'cursor'] as const;
@@ -26,21 +29,37 @@ export interface HookInput {
   cwd?: string;
   workspace_roots?: string[];
   prompt?: string;
+  /** The chat so far, as a file. Its size tells us how far back the rules are. */
+  transcript_path?: string | null;
+  /** Set when the one acting is a helper the AI started, which has its own memory. */
+  agent_id?: string;
+  tool_name?: string;
+  tool_input?: unknown;
 }
 
-type Moment = 'start' | 'prompt';
-const MAX_CHARS = 12_000;
+type Moment = 'start' | 'prompt' | 'act' | 'shrink';
+/** Claude Code cuts what a hook says at 10,000 characters, and Codex at about the same. Guides and skills need some of it. */
+const MAX_CHARS = 7_500;
+/** How much a chat can grow (in bytes of its file) before the rules count as old: when you send a message, and in the middle of work. */
+export const OLD_AT = { prompt: 120_000, act: 300_000 };
+/** What one hook call counts as when an app doesn't say where its chat file is. */
+const STEP_BYTES = 10_000;
 /** A book this small (about 600 tokens) is cheaper to send whole, once, than chapter by chapter. */
 export const SMALL_BOOK_CHARS = 2_400;
 
 function momentOf(event: string | undefined): Moment {
-  return /start/i.test(event ?? '') ? 'start' : 'prompt';
+  if (/start/i.test(event ?? '')) return 'start';
+  if (/tool/i.test(event ?? '')) return 'act';
+  return /compact|compress/i.test(event ?? '') ? 'shrink' : 'prompt';
 }
 
 // ---- remembering what this chat has already seen -------------------------------
 interface Seen {
   pages: Record<string, string>; // page name -> newest change it had when shown
   guides?: Record<string, string>; // guide name -> version shown
+  skills?: string[]; // skills already pointed out
+  at?: number; // how big the chat was when all the rules were last given
+  size?: number; // how big it is now, when we have to count it ourselves
 }
 
 const sessionsDir = (): string => join(samebookHome(), 'sessions');
@@ -54,7 +73,10 @@ function readSeen(id: string | undefined): Seen {
 function writeSeen(id: string | undefined, seen: Seen): void {
   if (!id) return;
   mkdirSync(sessionsDir(), { recursive: true });
-  writeFileSync(sessionFile(id), JSON.stringify(seen));
+  // Written aside, then swapped in: several steps can run at once, and none should read half a file.
+  const temp = `${sessionFile(id)}.${process.pid}`;
+  writeFileSync(temp, JSON.stringify(seen));
+  renameSync(temp, sessionFile(id));
 }
 
 /** Forget chats older than a week (cheap; runs at chat start). */
@@ -76,13 +98,16 @@ function pageVersion(store: Store, name: string, pageUpdated: string): string {
 }
 
 // ---- building the text ------------------------------------------------------------
-const HEADER = "The user's saved rules (Samebook). Follow them:";
+const HEADER = "The user's saved rules (Samebook). Read them before you do anything, and follow them:";
 const MORE_HEADER = 'More of the user\'s saved rules (Samebook) for this message:';
 
 /** Lets the user ask, in any chat, whether this helper really has the book. */
 const checkLine = (notes: number, guides: string[]): string =>
   'If the user says "samebook check", run nothing and reply with only this list: ' +
   `Samebook v${VERSION} is connected; ${notes} saved note${notes === 1 ? '' : 's'}; guides: ${guides.join(', ') || 'none'}.`;
+
+const HOLD = 'Samebook held this step so you can read the user\'s saved rules first. The user did not refuse it, and nothing is broken. ' +
+  'Check the step against the rules below, change it if it goes against one, then run it again. It will go through.';
 
 const joinLines = (...parts: string[]): string => parts.filter(Boolean).join('\n');
 
@@ -91,44 +116,126 @@ function cap(text: string): string {
     : text.slice(0, MAX_CHARS) + '\n... (more saved: call the samebook_recall tool to see everything)';
 }
 
-/** The context to hand the AI, or '' when there's nothing new. Never throws. */
-export function contextFor(store: Store, input: HookInput): string {
+/** How big the chat is by now. */
+function chatSize(input: HookInput, seen: Seen): number {
+  try { if (input.transcript_path) return statSync(input.transcript_path).size; } catch { /* no file yet */ }
+  seen.size = (seen.size ?? 0) + STEP_BYTES;
+  return seen.size;
+}
+
+/** What an action is about, as plain words: "src/PriceCard.tsx" becomes "src Price Card tsx". */
+const actionWords = (toolInput: unknown): string =>
+  JSON.stringify(toolInput ?? '').slice(0, 4_000).replace(/\\[nrt]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[^a-zA-Z0-9]+/g, ' ');
+
+/** A picture in the chat file: a very long run of letters that means little reading for the AI. */
+const PICTURE = /[A-Za-z0-9+/=]{2000,}/g;
+const MOST_TO_READ = 30_000_000;
+/** Whether more than `limit` bytes of words were added to the chat since `from`. */
+function grewPast(limit: number, from: number, size: number, file: string | null | undefined): boolean {
+  const added = size - from;
+  if (added <= limit) return false;
+  if (!file || !existsSync(file) || added > MOST_TO_READ) return true;
+  const chat = openSync(file, 'r');
+  try {
+    const buffer = Buffer.alloc(added);
+    const read = readSync(chat, buffer, 0, added, from);
+    return buffer.toString('latin1', 0, read).replace(PICTURE, '').length > limit;
+  } finally { closeSync(chat); }
+}
+
+const LOOKS = new Set(['cat', 'cd', 'cut', 'diff', 'du', 'echo', 'file', 'grep', 'head', 'jq', 'ls', 'nl', 'pwd', 'rg', 'sort', 'stat', 'tail', 'tree', 'uniq', 'wc', 'which']);
+const GIT_LOOKS = new Set(['blame', 'diff', 'log', 'show', 'status']);
+/** Connected tools named for looking something up, like "notion-get-users", or for the AI's own to-do list. */
+const LOOKUP_TOOL = /^(?:check|describe|fetch|find|get|list|query|read|screenshot|search|view|wait)(?:[-_]|$)|todo|update_plan/i;
+/** True for a step that plainly only reads. Anything unsure counts as a change. */
+export function onlyLooks(tool: string, toolInput: unknown): boolean {
+  if (/^mcp/i.test(tool)) {
+    // Some servers put their own name in front: "mcp__notion__notion-get-users".
+    const [name = '', server = ''] = tool.split(/__|:/).reverse();
+    return LOOKUP_TOOL.test(name.startsWith(server) ? name.slice(server.length).replace(/^[-_]/, '') : name);
+  }
+  const { command } = (toolInput ?? {}) as { command?: unknown };
+  if (typeof command !== 'string') return false;
+  const quiet = command.replace(/\s*(?:\d|&)?>\s*\/dev\/null|\s*2>&1/g, '');
+  // Writing to a file, or a command inside a command.
+  if (/[>`]|\$\(|<\(|--output/.test(quiet)) return false;
+  return quiet.split(/&&|\|\||[;|&\n]/).map((part) => part.trim()).filter(Boolean).every((part) => {
+    const [program = '', first = '', ...rest] = part.split(/\s+/);
+    if (program === 'git') return GIT_LOOKS.has(first);
+    if (program === 'sed') return first === '-n' && !rest.some((word) => word.startsWith('-') || /w/.test(word) && /^['"]/.test(word));
+    if (program === 'sort') return !/\s-\w*o/.test(part);
+    return LOOKS.has(program);
+  });
+}
+
+/** The text to hand the AI, or '' when there's nothing to say. Before an action, any text means "hold it". */
+export function contextFor(store: Store, input: HookInput, app?: HookApp): string {
   const moment = momentOf(input.hook_event_name);
   const folder = input.cwd || input.workspace_roots?.[0] || undefined;
-  const session = input.session_id || input.conversation_id;
-  let book = store.open({ folder, topic: moment === 'prompt' ? input.prompt : undefined });
+  const chat = input.session_id || input.conversation_id;
+  const session = chat && input.agent_id ? `${chat}-${input.agent_id}` : chat;
+  const seen: Seen = moment === 'start' ? { pages: {} } : readSeen(session);
+
+  // The app is about to shorten the chat, which can drop the rules. They count as old from here.
+  if (moment === 'shrink') { writeSeen(session, { ...seen, at: undefined, pages: {} }); return ''; }
+  // Samebook's own tools are how the AI reads the book. Without a chat id we couldn't tell a second try from a first.
+  if (moment === 'act' && (!session || /samebook/i.test(input.tool_name ?? '') || onlyLooks(input.tool_name ?? '', input.tool_input))) return '';
 
   if (moment === 'start') tidySessions();
+  const topic = moment === 'prompt' ? input.prompt : moment === 'act' ? actionWords(input.tool_input) : undefined;
+  let book = store.open({ folder, topic });
   // Small book: treat it as one piece. It's all handed over at the start, and after that
   // any change anywhere in it is passed on with the next message.
-  const whole = store.open({ pages: store.pages().map((p) => p.name) });
+  const whole = store.open({ pages: store.pages().map((p) => p.name).filter((name) => name !== LEARNING_PAGE) });
   if (formatCompact(whole).length <= SMALL_BOOK_CHARS) book = whole;
-  const seen: Seen = moment === 'start' ? { pages: {} } : readSeen(session);
+
+  const size = chatSize(input, seen);
+  const old = moment === 'start' || seen.at === undefined || size < seen.at || grewPast(OLD_AT[moment], seen.at, size, input.transcript_path);
 
   const fresh: OpenedBook['pages'] = [];
   for (const entry of book.pages) {
     const v = pageVersion(store, entry.page.name, entry.page.updated_at);
-    if (seen.pages[entry.page.name] === v) continue; // already handed over, unchanged
+    const had = seen.pages[entry.page.name];
+    // A changed chapter can wait for the next message. Only one the AI has never seen is worth holding a step for.
+    if (!old && (had === v || (moment === 'act' && had))) continue;
     seen.pages[entry.page.name] = v;
     if (entry.notes.length) fresh.push(entry);
   }
-  const newGuides = listGuides().filter((g) => seen.guides?.[g.name] !== g.version);
+  const placed = placeGuides(store);
+  const newGuides = old ? placed : placed.filter((g) => seen.guides?.[g.name] !== g.version);
+  if (moment === 'act' && !fresh.length && !(old && newGuides.length)) {
+    if (old) seen.at = size;
+    writeSeen(session, seen);
+    return '';
+  }
   for (const g of newGuides) seen.guides = { ...seen.guides, [g.name]: g.version };
+  if (old) seen.at = size;
   const guides = formatGuides(newGuides);
+  const installed = moment === 'act' ? [] : listSkills();
+  const fitting = moment === 'prompt' ? skillsHint(input.prompt ?? '', installed, app, seen.skills) : [];
+  if (fitting.length) seen.skills = [...(seen.skills ?? []), ...fitting.map((s) => s.name)];
   writeSeen(session, seen);
 
-  if (moment === 'start') {
-    const total = store.list().length;
-    const rules = total ? cap(`${HEADER}\n${formatCompact({ pages: fresh, closed: book.closed })}`)
-      : "The user's Samebook (saved likes and rules) is empty so far. Save lasting preferences they state with samebook_remember.";
-    return joinLines(checkLine(total, newGuides.map((g) => `${g.title} v${g.version}`)), guides, rules);
-  }
-  const more = fresh.length ? cap(`${MORE_HEADER}\n${formatCompact({ pages: fresh, closed: [] }, { closed: false })}`) : '';
-  return joinLines(guides, more);
+  const skills = fitting.map((s) => `An installed skill that may fit this message: ${s.name}. To use it, read ${s.path} first.`).join('\n');
+  const rules = (header: string, closed: OpenedBook['closed']): string =>
+    fresh.length || closed.length ? cap(`${header}\n${formatCompact({ pages: fresh, closed }, { closed: closed.length > 0 })}`) : '';
+  if (moment === 'act') return joinLines(HOLD, guides, rules(HEADER, []));
+  if (!old) return joinLines(guides, rules(MORE_HEADER, []), skills);
+
+  const total = store.list().filter((n) => n.page !== LEARNING_PAGE).length;
+  return joinLines(checkLine(total, newGuides.map((g) => `${g.title} v${g.version}`)), guides, skillsLine(installed.length), skills, total
+    ? rules(HEADER, book.closed)
+    : "The user's Samebook (saved likes and rules) is empty so far. Save lasting preferences they state with samebook_remember.");
 }
 
 /** Wrap the text the way each app expects. */
 export function formatFor(app: HookApp, event: string | undefined, text: string): string {
+  if (momentOf(event) === 'act') {
+    if (app === 'cursor') return JSON.stringify(text ? { permission: 'deny', agent_message: text, user_message: 'Samebook: reading your rules first' } : { permission: 'allow' });
+    if (!text) return app === 'gemini' ? '{}' : '';
+    return JSON.stringify(app === 'gemini' ? { decision: 'deny', reason: text }
+      : { hookSpecificOutput: { hookEventName: event, permissionDecision: 'deny', permissionDecisionReason: text } });
+  }
   if (app === 'cursor') return JSON.stringify(text ? { additional_context: text } : {});
   if (!text) return app === 'gemini' ? '{}' : '';
   const hookEventName = event || (app === 'gemini' ? 'BeforeAgent' : 'UserPromptSubmit');
@@ -150,7 +257,7 @@ export async function runHook(app: HookApp): Promise<void> {
     const raw = await readStdin();
     const input = (raw.trim() ? JSON.parse(raw) : {}) as HookInput;
     event = input.hook_event_name;
-    out = formatFor(app, event, contextFor(openStore(), input));
+    out = formatFor(app, event, contextFor(openStore(), input, app));
     if (momentOf(event) === 'start') updateGuidesInBackground();
   } catch {
     out = formatFor(app, event, '');

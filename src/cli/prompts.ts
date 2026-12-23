@@ -2,7 +2,7 @@
 import * as p from '@clack/prompts';
 import { guessKind, type ImportedRule } from '../importer.ts';
 import { DEFAULT_PAGE, guessPage, pageName, type Store } from '../store.ts';
-import { KINDS, type Kind, type NewNote, type NewPage, type Note, type NoteChanges } from '../types.ts';
+import { KINDS, type Kind, type NewNote, type NewPage, type Note, type NoteChanges, type Similar } from '../types.ts';
 import { c, dim, dot, fit, KIND_HINT, KIND_WORD } from './style.ts';
 
 const NEW = '__new__';
@@ -15,7 +15,6 @@ export function orQuit<T>(value: T, message = 'Nothing changed.'): Exclude<T, sy
 
 const kindOptions = (): { value: Kind; label: string; hint: string }[] =>
   KINDS.map((k) => ({ value: k, label: `${dot(k)} ${KIND_WORD[k][0]!.toUpperCase()}${KIND_WORD[k].slice(1)}`, hint: KIND_HINT[k] }));
-
 
 export async function askChapterName(store: Store, message: string, initial: string): Promise<string> {
   const choice = orQuit(await p.select({
@@ -48,14 +47,14 @@ export async function askNote(store: Store, given: Partial<NewNote>): Promise<Ne
 }
 
 /** A new note looks like it repeats or clashes with an old one: ask which wins. */
-export async function askClash(newNote: Note, old: Note): Promise<'new' | 'both' | 'old'> {
-  p.log.warn(`This may clash with something you saved before:\n${dot(old.kind)} ${old.text}`);
+export async function askClash(newNote: Note, { note: old, opposite }: Similar): Promise<'new' | 'both' | 'old'> {
+  p.log.warn(`${opposite ? 'This may clash with something you saved before' : 'You saved something like this before'}:\n${dot(old.kind)} ${old.text}`);
   return orQuit(await p.select({
-    message: 'Which one should your AI helpers follow?',
-    initialValue: 'new' as const,
+    message: opposite ? 'Which one should your AI helpers follow?' : 'Which one do you want to keep?',
+    initialValue: opposite ? 'new' as const : 'both' as const,
     options: [
       { value: 'new' as const, label: `The new one`, hint: `forget "${fit(old.text, 40)}"` },
-      { value: 'both' as const, label: 'Keep both', hint: 'they don’t really clash' },
+      { value: 'both' as const, label: 'Keep both', hint: opposite ? 'they don’t really clash' : 'they say different things' },
       { value: 'old' as const, label: 'The old one', hint: `don’t keep "${fit(newNote.text, 40)}"` },
     ],
   }), 'Kept both.');
@@ -133,4 +132,48 @@ export async function askImport(found: ImportedRule[]): Promise<{ rules: Importe
   const headings = new Set(found.map((r) => r.heading).filter(Boolean));
   const split = headings.size > 1 ? orQuit(await p.confirm({ message: `Put each heading in its own chapter? (${[...headings].slice(0, 4).join(', ')}${headings.size > 4 ? '…' : ''})`, initialValue: true })) : false;
   return { rules: picked.map((i) => found[i]!), split };
+}
+
+const GIT = '__git__', TYPED = '__typed__', ONE_NOTE = '__note__';
+
+/** Where should backups go? Gives back a folder or the address of a git repo. */
+export async function askBackupPlace(places: { label: string; folder: string }[]): Promise<string> {
+  const choice = orQuit(await p.select({
+    message: 'Where should your backup go?',
+    options: [
+      ...places.map((x) => ({ value: x.folder, label: x.label })),
+      { value: GIT, label: 'A private GitHub repo', hint: 'also keeps your computers in step' },
+      { value: TYPED, label: 'Somewhere else…', hint: 'a USB stick or any folder' },
+    ],
+  }), 'Nothing was backed up.');
+  if (choice !== GIT && choice !== TYPED) return choice;
+  return orQuit(await p.text({
+    message: choice === GIT ? 'Address of your private repo' : 'Which folder?',
+    placeholder: choice === GIT ? 'https://github.com/you/my-samebook.git' : '/Volumes/MyUSB',
+    validate: (v) => (v?.trim() ? undefined : 'Type a place'),
+  }), 'Nothing was backed up.').trim();
+}
+
+/** Which backup? Gives back its file, or undefined for "just one note". */
+export async function askBackup(files: { file: string; label: string; hint: string }[]): Promise<string | undefined> {
+  const choice = orQuit(await p.select({
+    message: 'What do you want to bring back?', maxItems: 12,
+    options: [
+      { value: ONE_NOTE, label: 'Just one note I forgot' },
+      ...files.map((f) => ({ value: f.file, label: `My whole book from ${f.label}`, hint: f.hint })),
+    ],
+  }));
+  return choice === ONE_NOTE ? undefined : choice;
+}
+
+export const askYes = async (message: string): Promise<boolean> => orQuit(await p.confirm({ message, initialValue: false }));
+
+/** Which chapters do you want to share? */
+export async function askChapters(store: Store): Promise<string[]> {
+  const full = store.pages().filter((x) => store.list({ pages: [x.name] }).length);
+  if (!full.length) return [];
+  return orQuit(await p.multiselect({
+    message: `Which chapters do you want to share? ${dim('(space to pick, enter to go)')}`, required: true,
+    options: full.map((x) => ({ value: x.name, label: x.title, hint: `${store.list({ pages: [x.name] }).length} notes` })),
+  }), 'Nothing was shared.');
 }

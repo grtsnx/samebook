@@ -2,16 +2,20 @@
 // The `samebook` command.
 import { parseArgs } from 'node:util';
 import { basename, dirname, join } from 'node:path';
-import { copyFileSync, existsSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  openStore, samebookHome, pageName, guessPage, findNote, backupsDir, listBackups, DEFAULT_PAGE, type Store,
+  openStore, samebookHome, pageName, titleFrom, findNote, guessPage, backupsDir, listBackups, looksSecret, DEFAULT_PAGE, type Store,
 } from '../src/store.ts';
-import { KINDS, isKind, errorMessage, type Kind, type NoteChanges, type Page, type Similar } from '../src/types.ts';
+import { KINDS, LEARNING_PAGE, isKind, errorMessage, type Kind, type NoteChanges, type Page, type Similar } from '../src/types.ts';
 import { VERSION } from '../src/version.ts';
 import { c, cmd, dim, dot, interactive, ok, bad, skip, title, KIND_WORD } from '../src/cli/style.ts';
-import { renderChapters, renderHistory, renderHome, renderNotes, renderOpened, noteLine, type HelperState } from '../src/cli/render.ts';
+import { placeGuides } from '../src/guides.ts';
+import { listSkills, SKILLS_PAGE, skillsFor } from '../src/skills.ts';
+import { findReaders, understand } from '../src/cli/understand.ts';
+import type { Choice } from '../src/cli/menu.ts';
+import { renderChapters, renderHistory, renderCheck, renderHome, renderNotes, renderOpened, renderSkills, noteLine, type CheckRow, type HelperState } from '../src/cli/render.ts';
 
 // ---- options --------------------------------------------------------------------
 const options = {
@@ -44,7 +48,7 @@ interface Ctx { args: string[]; o: Opts; store: Store; kind?: Kind; chapter?: st
 
 interface Command {
   names: string[];
-  group: 'Everyday' | 'Chapters' | 'Setup and care' | 'Hidden';
+  group: 'Everyday' | 'Chapters' | 'Keep and share' | 'Setup and care' | 'Hidden';
   usage: string;
   summary: string;
   details?: string;
@@ -61,6 +65,33 @@ async function shareChange(store: Store): Promise<void> {
   const { isSyncSetUp, sync } = await import('../src/sync.ts');
   if (!isSyncSetUp()) return;
   try { await sync(store); } catch (e) { print(dim(`(not shared yet: ${errorMessage(e)})`)); }
+}
+
+/** Keep the book in a private git repo from now on. */
+async function startSync(store: Store, url: string): Promise<void> {
+  const { setupSync, sync } = await import('../src/sync.ts');
+  await setupSync(url);
+  const r = await sync(store);
+  print(ok(`Your book is in that repo now, and every change will follow. Got ${r.pulled.added} new notes and chapters${r.pushed ? ', sent yours' : ''}.`));
+  print(c.yellow('Keep that repository private: it holds your whole book.'));
+}
+
+const dailyBackups = (): string[] =>
+  listBackups().filter((f) => f.startsWith('samebook-')).map((f) => f.replace(/^samebook-|\.db$/g, ''));
+
+async function restoreWholeBook({ store, o }: Ctx, file: string): Promise<void> {
+  const { readBackup, restoreBook } = await import('../src/backup.ts');
+  const coming = readBackup(file).notes.filter((n) => !n.deleted_at && !n.superseded_by).length;
+  const now = store.list().length;
+  if (now && !o.yes) {
+    const question = `Replace your book (${now} notes) with ${basename(file)} (${coming} notes)?`;
+    if (!interactive()) fail(`${question} Run it again with --yes. To add the backup without replacing anything, use ${cmd('samebook import')}`);
+    if (!await (await import('../src/cli/prompts.ts')).askYes(question)) return print(dim('Nothing changed.'));
+  }
+  const safety = restoreBook(store, file);
+  print(ok(`Your book is back, with ${store.list().length} notes.`));
+  print(dim(`  Changed your mind? samebook restore "${safety}"`));
+  await shareChange(store);
 }
 
 /** Splits what was typed after connect or disconnect into AI helpers and guides. Fails on anything else. */
@@ -152,14 +183,142 @@ function clashText(similar: Similar[]): string {
 }
 
 async function helperStates(): Promise<HelperState[]> {
-  const { TOOLS } = await import('../src/connect.ts');
-  const labels: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini' };
-  return Object.entries(TOOLS).map(([name, t]) => {
-    if (!t.found()) return { name, label: labels[name] ?? name, state: 'missing' as const };
-    const st = t.status();
-    const state = !st.plug ? 'off' as const : st.hooks === false || st.problems.length ? 'partial' as const : 'ok' as const;
-    return { name, label: labels[name] ?? name, state };
+  const { LABELS, TOOLS } = await import('../src/connect.ts');
+  return Object.entries(TOOLS).map(([name, t]): HelperState => {
+    const label = LABELS[name] ?? name;
+    if (!t.found()) return { name, label, state: 'missing' };
+    const { plug, hooks, problems } = t.status();
+    if (!plug) return { name, label, state: 'off', problem: "It isn't connected" };
+    if (problems.length) return { name, label, state: 'partial', problem: `Something is off: ${problems.join('; ')}` };
+    if (hooks === false) return { name, label, state: 'partial', problem: "It isn't being handed your rules" };
+    return { name, label, state: 'ok' };
   });
+}
+
+const fixes = (helpers: HelperState[]): Choice[] => helpers.filter((h) => h.state === 'partial' || h.state === 'off')
+  .map((h) => ({ label: `${h.state === 'off' ? 'Connect' : 'Fix'} ${h.label}`, args: ['connect', h.name] }));
+
+/** Shows what they can do next: a menu in a terminal, a plain list anywhere else. */
+async function offer(question: string, choices: Choice[]): Promise<void> {
+  const { choiceLines, choose } = await import('../src/cli/menu.ts');
+  print(` ${c.bold(question)}\n`);
+  if (!interactive()) return print(choiceLines(choices.filter((x) => x.args.length), -1).join('\n') + '\n');
+  const pick = await choose(choices);
+  if (!pick?.args.length) return;
+  print();
+  process.exitCode = await runCommand(pick.args);
+}
+
+/** Runs another samebook command in this terminal. Ctrl+C stops that command, not this one. */
+function runCommand(args: string[]): Promise<number> {
+  const keepGoing = (): void => {};
+  process.on('SIGINT', keepGoing);
+  return new Promise<number>((done, failed) => {
+    spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], { stdio: 'inherit' })
+      .on('error', failed)
+      .on('exit', (code) => done(code ?? 1));
+  }).finally(() => process.off('SIGINT', keepGoing));
+}
+
+/** Commands that only show something, so Samebook can keep their answer on screen and let people scroll it. */
+const SHOWS = ['list', 'find', 'open', 'chapters', 'guides', 'skills', 'backups', 'help'];
+
+/** What a command prints, with its colours. */
+async function shown(args: string[]): Promise<string> {
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, COLUMNS: String(process.stdout.columns || 80), ...(process.env.NO_COLOR ? {} : { FORCE_COLOR: '1' }) },
+  });
+  let out = '';
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', (text: string) => { out += text; });
+  await new Promise((done, failed) => child.on('close', done).on('error', failed));
+  return out.trimEnd();
+}
+
+/** Shows the home screen. In a terminal, Samebook takes the whole window until they press Ctrl+C. */
+async function home(store: Store): Promise<void> {
+  const screen = async (): Promise<string> =>
+    renderHome({ version: VERSION, notes: store.list().filter((n) => n.page !== LEARNING_PAGE), learned: store.learned().length, pages: store.pages(), helpers: await helperStates(), guides: placeGuides(store), skills: listSkills().length, prefix: interactive() ? '/' : 'samebook ' });
+  if (!interactive()) {
+    const ideas: [string, string][] = [['samebook add', 'save a rule'], ['samebook list', 'read your book'], ['samebook ui', 'open it in the browser'], ['samebook help', 'everything else']];
+    return print(`${await screen()}\n${ideas.map(([command, does]) => ` ${command.padEnd(16)}${dim(does)}`).join('\n')}\n`);
+  }
+
+  const { ask, clearScreen, takeOver } = await import('../src/cli/session.ts');
+  const { isSnowing } = await import('../src/cli/snow.ts');
+  const visible = COMMANDS.filter((x) => x.group !== 'Hidden');
+  const commands = [
+    ...visible.map((x) => ({ name: x.names[0]!, summary: x.summary })),
+    { name: 'all', summary: 'see every command' },
+    { name: 'exit', summary: 'leave Samebook' },
+  ];
+  const everything = [...new Set(visible.map((x) => x.group))].map((group) =>
+    [` ${title(group)}`, ...visible.filter((x) => x.group === group).map((x) => `  ${`/${x.names[0]}`.padEnd(14)}${dim(x.summary)}`)].join('\n')).join('\n\n');
+  // Looking for a signed-in AI takes a second or two, so the prompt doesn't wait for it.
+  let readers: Awaited<ReturnType<typeof findReaders>> | undefined;
+  const looking = findReaders().then((found) => (readers = found));
+  const reader = (): string | undefined => (readers ? readers[0]?.label : 'your AI');
+  const history: string[] = [];
+
+  const leave = takeOver();
+  try {
+    let body: string | undefined = await screen(), atHome = true;
+    for (;;) {
+      const entry = await ask({ commands, history, reader, body, snow: atHome && isSnowing(), example: 'Never use purple gradients' });
+      if (!entry) return;
+      atHome = entry === 'home';
+      if (entry === 'home') { body = await screen(); continue; }
+      const typed = `\n ${dim(`› ${history.at(-1)}`)}\n\n`;
+      let args: string[] | undefined;
+      if ('words' in entry) {
+        clearScreen();
+        process.stdout.write(typed);
+        args = await sortWords(store, await looking, entry.words);
+        body = undefined;
+        if (!args) continue;
+      } else args = entry.command;
+      const [name = '', ...rest] = args;
+      if (name === 'exit' || name === 'quit') return;
+      if (name === 'all') { body = typed + everything; continue; }
+      const command = find(name);
+      if (!command || (SHOWS.includes(command.names[0]!) && !['new', 'update'].includes(rest[0] ?? ''))) {
+        body = typed + await shown(args);
+        continue;
+      }
+      clearScreen();
+      process.stdout.write(typed);
+      await runCommand(args);
+      body = undefined;
+    }
+  } finally { leave(); }
+}
+
+const VERB: Record<Kind, string> = { rule: 'rule', like: 'like', avoid: 'avoid', decision: 'decide' };
+
+/** Asks their AI what plain words mean, and saves only after a yes. Gives back a command when they asked to see something. */
+async function sortWords(store: Store, readers: Awaited<ReturnType<typeof findReaders>>, words: string): Promise<string[] | undefined> {
+  if (looksSecret(words)) return void print(` ${c.yellow('! That looks like a password or key, so it was not sent or saved.')}`);
+  if (!readers.length) return void print(` ${c.yellow('! No signed-in AI was found on this computer.')} ${dim('Use a command instead, like /add')}`);
+  const { choose } = await import('../src/cli/menu.ts');
+  const pages = store.pages().filter((p) => p.name !== LEARNING_PAGE);
+  process.stdout.write(` ${dim(`Asking ${readers[0]!.label}…`)}`);
+  const stay = (): void => {};
+  process.on('SIGINT', stay);
+  let result;
+  try { result = await understand(readers, words, pages, placeGuides(store)); }
+  catch (e) { return void print(`\r\x1b[2K ${c.yellow(`! ${errorMessage(e)}`)}`); }
+  finally { process.off('SIGINT', stay); }
+  process.stdout.write('\r\x1b[2K');
+
+  if (result.command) return result.command;
+  if (!result.notes.length) return void print(` ${result.reply}`);
+  for (const n of result.notes) print(` ${dot(n.kind)} ${KIND_WORD[n.kind].padEnd(8)}${n.text} ${dim(`· ${store.page(n.page)?.title ?? n.page}`)}`);
+  print();
+  const save = { label: result.notes.length === 1 ? 'Save it' : `Save all ${result.notes.length}`, args: [] };
+  if (await choose([save, { label: "Don't save", args: [] }]) !== save) return void print(dim(' Nothing saved.'));
+  print();
+  for (const n of result.notes) await runCommand([VERB[n.kind], '-p', n.page, '--', n.text]);
+  return undefined;
 }
 
 // ---- saving notes ---------------------------------------------------------------
@@ -197,7 +356,7 @@ async function saveNote(ctx: Ctx, kindGiven: Kind | undefined, quick = false): P
   if (r.similar.length && interactive() && !o.yes) {
     const { askClash } = await import('../src/cli/prompts.ts');
     const old = r.similar[0]!.note;
-    const pick = await askClash(r.note, old);
+    const pick = await askClash(r.note, r.similar[0]!);
     if (pick === 'new') { store.remove(old.id); print(ok(`Forgot the old one  ${dot(old.kind)} ${old.text}`)); }
     if (pick === 'old') { store.remove(r.note.id); print(ok(`Kept the old one. The new note was not kept.`)); }
   } else {
@@ -218,10 +377,7 @@ const QUICK: { verb: string; kind: Kind; summary: string; names: string[] }[] = 
 const COMMANDS: Command[] = [
   {
     names: ['home'], group: 'Hidden', usage: 'samebook', summary: 'your book at a glance',
-    async run({ store }) {
-      const { isSyncSetUp } = await import('../src/sync.ts');
-      print(renderHome({ version: VERSION, notes: store.list(), pages: store.pages(), helpers: await helperStates(), syncOn: isSyncSetUp() }));
-    },
+    run: ({ store }) => home(store),
   },
   {
     names: ['add', 'new', 'save'], group: 'Everyday', usage: 'samebook add [text] [-p chapter] [-k kind] [-w why]',
@@ -243,10 +399,11 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
     summary: 'read your book (or one chapter)',
     details: '--all also shows forgotten and replaced notes. --json prints data for scripts.',
     run({ args, o, store, kind, chapter }) {
+      if (args[0] === SKILLS_PAGE) return print(renderSkills(listSkills()));
       const ch = chapterArg(store, args[0]) ?? (chapter ? chapterArg(store, chapter) : undefined);
       const notes = store.list({ pages: ch ? [ch] : undefined, kind, query: o.search, inactive: o.all });
       if (o.json) return print(JSON.stringify(notes, null, 2));
-      print(renderNotes(notes, store.pages(), { empty: ch ? `Nothing in ${store.page(ch)?.title} yet. Add with: samebook add -p ${ch}` : 'Your book is empty. Start with: samebook add' }));
+      print(renderNotes(notes, store.pages(), { guides: o.kind ? [] : placeGuides(store).filter((g) => !ch || g.page === ch), empty: ch ? `Nothing in ${store.page(ch)?.title} yet. Add with: samebook add -p ${ch}` : 'Your book is empty. Start with: samebook add' }));
     },
   },
   {
@@ -286,15 +443,6 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
     },
   },
   {
-    names: ['restore', 'unforget'], group: 'Everyday', usage: 'samebook restore [id]', summary: 'bring a forgotten note back',
-    async run(ctx) {
-      const id = await noteArg(ctx, 'Which note should come back?', { inactive: true, verb: 'restore' });
-      const n = ctx.store.restore(id);
-      print(ok(`Brought back  ${dot(n.kind)} ${n.text}`));
-      await shareChange(ctx.store);
-    },
-  },
-  {
     names: ['undo'], group: 'Everyday', usage: 'samebook undo', summary: 'bring back the note you forgot last',
     async run({ store }) {
       const last = store.list({ inactive: true }).filter((n) => n.deleted_at && !n.superseded_by)
@@ -318,7 +466,7 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
     details: 'Example: samebook open "build the signup form"',
     run({ args, o, store, chapter }) {
       const topic = o.topic ?? (args.join(' ') || undefined);
-      print(renderOpened(store.open({ folder: o.here ? process.cwd() : undefined, topic, pages: chapter ? [chapter] : undefined }), topic));
+      print(renderOpened(store.open({ folder: o.here ? process.cwd() : undefined, topic, pages: chapter ? [chapter] : undefined }), placeGuides(store), topic));
     },
   },
   {
@@ -331,12 +479,54 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
     },
   },
 
+  {
+    names: ['learning', 'learned'], group: 'Everyday', usage: 'samebook learning', summary: 'sort what your AI tools noticed about you',
+    details: `Your AI tools save what they notice in a chapter called Learning. Nothing there is followed until you put it in a chapter.`,
+    async run({ store }) {
+      const waiting = store.learned();
+      if (!waiting.length) return print(dim('Nothing to sort. Your AI tools add things here when they notice how you like to work.'));
+      const { choose } = await import('../src/cli/menu.ts');
+      for (const [i, { note, suggested }] of waiting.entries()) {
+        const chapter = store.page(suggested)?.title ?? titleFrom(suggested);
+        const why = note.why ? `\n   ${dim(`why: ${note.why}`)}` : '';
+        print(`\n ${dot(note.kind)} ${c.bold(note.text)} ${dim(`#${note.id}`)}${why}`);
+        if (!interactive()) { print(`   ${dim(`may belong in ${chapter}`)}`); continue; }
+        print();
+        const put = { label: `Put it in ${chapter}`, args: [] }, other = { label: 'Choose another chapter', args: [] };
+        const drop = { label: "That's not me, forget it", args: [] }, later = { label: 'Decide later', args: [] };
+        const pick = await choose([put, other, drop, later]);
+        if (!pick) return print(dim(` Stopped. ${waiting.length - i} still waiting.`));
+        if (pick === later) continue;
+        if (pick === drop) store.remove(note.id);
+        else {
+          const page = pick === put ? suggested : pageName(await (await import('../src/cli/prompts.ts')).askChapterName(store, 'Which chapter?', suggested));
+          print(ok(`Saved to ${title(store.page(store.keep(note.id, page).page)!.title)}`));
+        }
+        await shareChange(store);
+      }
+      print();
+    },
+  },
+
+  {
+    names: ['skills', 'skill'], group: 'Everyday', usage: 'samebook skills [words]', summary: 'every agent skill on this computer',
+    details: `The Agent skills chapter. It lists the skills installed for any of your AI tools, so all of them can find each one.
+
+samebook skills              all of them
+samebook skills pdf          the ones about something`,
+    run({ args }) {
+      const topic = args.join(' '), skills = skillsFor(topic);
+      if (!skills.length) return print(dim(topic ? `No installed skill matches "${topic}".` : 'No agent skills on this computer yet.'));
+      print(renderSkills(skills));
+    },
+  },
+
   // ---- chapters ----
   {
     names: ['chapters', 'pages'], group: 'Chapters', usage: 'samebook chapters', summary: 'list your chapters',
     run({ store, o }) {
       if (o.json) return print(JSON.stringify(store.pages(), null, 2));
-      print(renderChapters(store.pages(), counts(store)));
+      print(renderChapters(store.pages(), counts(store), placeGuides(store), listSkills().length));
     },
   },
   {
@@ -351,7 +541,7 @@ samebook chapter exclude <name> <other>
 samebook chapter rm <name> [--move-to general]   its notes move to General`,
     async run({ args, o, store }) {
       const [sub, rawName, third] = args;
-      if (!sub || sub === 'list' || sub === 'ls') return print(renderChapters(store.pages(), counts(store)));
+      if (!sub || sub === 'list' || sub === 'ls') return print(renderChapters(store.pages(), counts(store), placeGuides(store), listSkills().length));
       if (sub === 'add' || sub === 'new') {
         let spec = { name: rawName ?? '', title: o.title, about: o.about, opens: o.always ? 'always' as const : undefined as 'always' | 'topic' | undefined,
           includes: o.includes ? o.includes.split(',') : undefined as string[] | undefined };
@@ -399,6 +589,25 @@ samebook chapter rm <name> [--move-to general]   its notes move to General`,
 
   // ---- setup and care ----
   {
+    names: ['setup', 'start'], group: 'Setup and care', usage: 'samebook setup', summary: 'start here: connects your AI tools and fills in the basics',
+    async run({ store }) {
+      print(title('Plugging Samebook into your AI helpers'));
+      (await import('../src/connect.ts')).run('connect', ['all']);
+      const { addStarterPages } = await import('../src/starter.ts');
+      const added = addStarterPages(store);
+      if (added.length) print('\n' + ok(`Added ${added.length} chapters to your book`));
+      const { connectGuide, listGuides } = await import('../src/guides.ts');
+      if (interactive() && !listGuides().some((g) => g.name === 'taste')
+        && await (await import('../src/cli/prompts.ts')).askYes('Add Taste too? It helps your AI design clean websites and apps.')) {
+        const g = await connectGuide('taste');
+        print(ok(`Connected ${g.title} v${g.version}`));
+      }
+      await shareChange(store);
+      print('\n' + ok('Done. Restart any AI tool you have open, then type "samebook check" in it.'));
+      print(dim('  Had a Samebook before? Bring it back with: samebook restore <your backup>'));
+    },
+  },
+  {
     names: ['connect'], group: 'Setup and care', usage: 'samebook connect [all | <ai-helper> | <guide>]',
     summary: 'plug in your AI helpers, or add a guide',
     details: `samebook connect all              every AI helper on this computer
@@ -407,12 +616,12 @@ samebook connect taste            a guide for designing clean UI
 samebook connect ada/my-guide     any guide on GitHub
 
 Helpers follow what a guide says and get its new versions by themselves, so only connect ones you trust.`,
-    async run({ args }) {
+    async run({ args, store }) {
       const { helpers, guides } = await sortTargets(args);
       const { connectGuide } = await import('../src/guides.ts');
       for (const source of guides) {
         const g = await connectGuide(source);
-        print(ok(`Connected ${g.title} v${g.version}`) + dim(`  · for ${g.about}`));
+        print(ok(`Connected ${g.title} v${g.version}`) + dim(`  · a page in ${placeGuides(store, [g])[0]!.chapterTitle}, for ${g.about}`));
         print(dim('  Your AI helpers get it in every new chat, and new versions arrive by themselves.'));
       }
       if (guides.length && !helpers.length) return;
@@ -444,17 +653,29 @@ Helpers follow what a guide says and get its new versions by themselves, so only
       const { addStarterPages } = await import('../src/starter.ts');
       const added = addStarterPages(store);
       print(added.length ? ok(`Added ${added.length} chapters`) : dim('You already have all the starter chapters.'));
-      print('\n' + renderChapters(store.pages(), counts(store)) + '\n');
+      print('\n' + renderChapters(store.pages(), counts(store), placeGuides(store), listSkills().length) + '\n');
       print(dim('Now tell any AI helper your rules, e.g. "save in design: no purple gradients", or run ') + cmd('samebook add'));
       await shareChange(store);
     },
   },
   {
-    names: ['import'], group: 'Setup and care', usage: 'samebook import [files...] [-p chapter | --split] [--yes]',
-    summary: 'bring in rules from CLAUDE.md, AGENTS.md, Cursor rules…',
-    details: 'With no files it looks in the usual places. You choose what gets saved.',
+    names: ['import'], group: 'Keep and share', usage: 'samebook import [backup | rule files...] [-p chapter | --split] [--yes]',
+    summary: 'add a backup or rule files to your book',
+    details: `samebook import                      looks for CLAUDE.md, AGENTS.md and Cursor rules
+samebook import samebook-2026-12-19.json   adds a backup to the book you have
+
+From rule files, you choose what gets saved.`,
     async run({ args, o, store, chapter }) {
       const { filesToImport, readRules } = await import('../src/importer.ts');
+      if (args.length === 1 && args[0]!.endsWith('.json')) {
+        const { readBackup } = await import('../src/backup.ts');
+        const { fromHome } = await import('../src/git.ts');
+        const before = store.list().length;
+        store.merge(readBackup(fromHome(args[0]!)));
+        const more = store.list().length - before;
+        print(ok(more > 0 ? `Added ${more} notes from that backup.` : 'Your book already has everything in that backup.'));
+        return shareChange(store);
+      }
       const files = filesToImport(args);
       if (!files.length) return print(dim('No rule files found here. Point at one: samebook import path/to/CLAUDE.md'));
       const found = files.flatMap((f) => { try { return readRules(f); } catch (e) { print(skip(`${f}: ${errorMessage(e)}`)); return []; } });
@@ -480,14 +701,28 @@ Helpers follow what a guide says and get its new versions by themselves, so only
     },
   },
   {
-    names: ['guides', 'guide'], group: 'Setup and care', usage: 'samebook guides [update]', summary: 'your guides and their versions',
-    async run({ args }) {
-      const { listGuides } = await import('../src/guides.ts');
+    names: ['guides', 'guide'], group: 'Setup and care', usage: 'samebook guides [update | new <name>]', summary: 'pages like Taste: see them, update them, make your own',
+    details: `samebook guides              what you have
+samebook guides update       get new versions now
+samebook guides new emails   make your own page of rules, for you or for everyone
+
+To change something in a page you didn't make, save it as a note. Your notes always win:
+  samebook rule "In Taste: phone headlines are 34px" -p design`,
+    async run({ args, o, store }) {
       if (args[0] === 'update') return refreshGuides();
-      if (args[0]) fail(`Did you mean ${cmd('samebook guides update')}?`);
-      const guides = listGuides();
+      if (args[0] === 'new') {
+        const { newGuide } = await import('../src/guides.ts');
+        const text = args.slice(1).join(' ').trim() || fail(`What's it called? e.g. ${cmd('samebook guides new emails')}`);
+        const g = placeGuides(store, [newGuide(text, process.cwd(), { about: o.about, chapter: o.page ?? o.chapter ?? guessPage(store, o.about ?? text) })])[0]!;
+        print(ok(`Made ${title(g.title)}, a page in ${g.chapterTitle}. Your AI tools can already read it.`));
+        print(`  ${dim('Write your rules in')} ${join(process.cwd(), g.name, g.file)}`);
+        print(`  ${dim('To share it, put that folder on GitHub. Others run:')} ${cmd('samebook connect your-name/your-repo')}`);
+        return;
+      }
+      if (args[0]) fail(`Did you mean ${cmd('samebook guides update')} or ${cmd('samebook guides new <name>')}?`);
+      const guides = placeGuides(store);
       if (!guides.length) return print(dim('No guides yet. Try: ') + cmd('samebook connect taste'));
-      for (const g of guides) print(`  ${c.bold(g.title)} ${dim(`v${g.version}  · for ${g.about}`)}`);
+      for (const g of guides) print(`  ${c.bold(g.title)} ${dim(`v${g.version}  · a page in ${g.chapterTitle}, for ${g.about}`)}`);
     },
   },
   {
@@ -498,10 +733,7 @@ Helpers follow what a guide says and get its new versions by themselves, so only
       const s = await import('../src/sync.ts');
       if (args[0] === 'setup') {
         const url = args[1] ?? fail(`Give a private git repo: ${cmd('samebook sync setup https://github.com/you/my-samebook.git')}`);
-        await s.setupSync(url);
-        const r = await s.sync(store);
-        print(ok(`Sharing is on. Got ${r.pulled.added} new notes and chapters${r.pushed ? ', sent yours' : ''}.`));
-        print(c.yellow('Keep that repository private: it holds your whole book.'));
+        await startSync(store, url);
       } else if (args[0] === 'off') {
         s.turnOffSync();
         print(ok('Sharing is off. Your book is still on this computer.'));
@@ -516,36 +748,128 @@ Helpers follow what a guide says and get its new versions by themselves, so only
     },
   },
   {
-    names: ['backups', 'backup'], group: 'Setup and care', usage: 'samebook backups [restore <date>]',
-    summary: 'daily backups, and putting one back',
-    run({ args, store }) {
-      if (args[0] === 'restore') {
-        const date = args[1] ?? fail(`Which day? e.g. ${cmd('samebook backups restore 2026-12-19')}`);
-        const file = join(backupsDir(), `samebook-${date}.db`);
-        if (!existsSync(file)) fail(`No backup from ${date}. See them with ${cmd('samebook backups')}`);
-        const target = join(samebookHome(), 'samebook.db');
-        store.saveCopy(join(backupsDir(), `before-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.db`));
-        store.close();
-        for (const extra of [target + '-wal', target + '-shm']) rmSync(extra, { force: true });
-        copyFileSync(file, target);
-        return print(ok(`Your book is back to how it was on ${date}.`) + dim(' (Today’s version was saved too.)'));
+    names: ['backup'], group: 'Keep and share', usage: 'samebook backup [folder | private git repo]',
+    summary: 'save your whole book wherever you like',
+    details: `samebook backup                      asks where, then remembers it
+samebook backup /Volumes/MyUSB       any folder: a USB stick, iCloud Drive, Dropbox…
+samebook backup you/my-samebook      a private GitHub repo, kept up to date from then on
+
+Bring it back with: samebook restore`,
+    async run({ args, store }) {
+      const { backupTo, savedPlace, suggestedPlaces } = await import('../src/backup.ts');
+      let place = args[0] ?? savedPlace();
+      if (!place) {
+        if (!interactive()) fail(`Where to? e.g. ${cmd('samebook backup ~/Documents')}`);
+        place = await (await import('../src/cli/prompts.ts')).askBackupPlace(suggestedPlaces());
       }
-      const list = listBackups().filter((f) => f.startsWith('samebook-'));
-      if (!list.length) return print(dim('No backups yet. One is made each day the book is used.'));
-      print(title('Daily backups') + dim(`  ${backupsDir()}`));
-      for (const f of list) print(`  ${f.replace(/^samebook-|\.db$/g, '')}`);
-      print('\n' + dim('Put one back with: samebook backups restore <date>'));
+      const { fromHome, repoUrl } = await import('../src/git.ts');
+      if (!existsSync(fromHome(place)) && repoUrl(place) !== fromHome(place) && /^(https?:|ssh:|git@)/.test(repoUrl(place))) return startSync(store, repoUrl(place));
+      const file = backupTo(store, place);
+      print(ok(`Saved ${store.list().length} notes`) + dim(`  · ${file.replace(process.env.HOME ?? '', '~')}`));
+    },
+  },
+  {
+    names: ['restore', 'unforget'], group: 'Keep and share', usage: 'samebook restore [backup | date | note id] [--yes]',
+    summary: 'bring back your book, or one note',
+    details: `samebook restore                     pick from a list
+samebook restore ~/Documents         the newest backup in a folder
+samebook restore samebook-2026-12-19.json
+samebook restore 2026-12-19          the daily copy from that day
+samebook restore 3f9                 one note you forgot, by its id
+
+Your book as it is now is saved first, so you can always go back.`,
+    async run(ctx) {
+      const { args, store } = ctx;
+      const { backupsIn, findBackup, savedPlace } = await import('../src/backup.ts');
+      let what: string | undefined = args[0];
+      if (!what && interactive()) {
+        const place = savedPlace();
+        const mine = place ? backupsIn(place).map((b) => ({ ...b, hint: 'your backup' })) : [];
+        const daily = dailyBackups().map((d) => ({ file: join(backupsDir(), `samebook-${d}.db`), label: d, hint: 'daily copy' }));
+        what = await (await import('../src/cli/prompts.ts')).askBackup([...mine, ...daily]);
+      } else if (!what) fail(`What should come back? a backup file, a date, or a note's id`);
+      const file = what && findBackup(what);
+      if (file) return restoreWholeBook(ctx, file);
+      if (what && (/^\d{4}-\d{2}-\d{2}$/.test(what) || /[/.~]/.test(what))) fail(`There's no backup at ${what}. See your daily copies with ${cmd('samebook backups')}`);
+      const id = await noteArg(ctx, 'Which note should come back?', { inactive: true, verb: 'restore' });
+      const n = store.restore(id);
+      print(ok(`Brought back  ${dot(n.kind)} ${n.text}`));
+      await shareChange(store);
+    },
+  },
+  {
+    names: ['share'], group: 'Keep and share', usage: 'samebook share [chapters...]',
+    summary: 'make a file of chapters to give someone',
+    details: `samebook share design writing
+
+It only has the notes in the chapters you pick, with their reasons. Send the file to someone,
+or put it in a GitHub repo. They copy what they like with: samebook link <file or repo>`,
+    async run({ args, store }) {
+      let chapters = args.map((a) => chapterArg(store, a)!);
+      if (!chapters.length) {
+        if (!interactive()) fail(`Which chapters? e.g. ${cmd('samebook share design')}`);
+        chapters = await (await import('../src/cli/prompts.ts')).askChapters(store);
+      }
+      const { shareChapters } = await import('../src/share.ts');
+      const { file, notes } = shareChapters(store, chapters, process.cwd());
+      print(ok(`Put ${notes} notes in ${basename(file)}`));
+      print(dim('  Read it before you send it. The other person runs: samebook link <the file>'));
+    },
+  },
+  {
+    names: ['link'], group: 'Keep and share', usage: 'samebook link <file | github-user/repo> [--yes]',
+    summary: "copy notes from another person's Samebook",
+    details: `samebook link samebook-design.json   a file someone sent you
+samebook link ada/rules             a GitHub repo they put it in
+
+You see every note first and pick the ones you want. It's a copy, so their later changes don't reach you.`,
+    async run({ args, o, store }) {
+      const source = args[0] ?? fail(`Whose? Give the file they sent, or their repo: ${cmd('samebook link ada/rules')}`);
+      const { fetchShared, newToYou } = await import('../src/share.ts');
+      let notes = newToYou(store, await fetchShared(source));
+      if (!notes.length) return print(dim('Nothing new there. You have all of those notes already.'));
+      if (!o.yes) {
+        if (!interactive()) {
+          for (const n of notes) print(`  ${dot(n.kind)} ${n.text} ${dim(`(${n.page})`)}`);
+          return print('\n' + dim(`${notes.length} found, nothing copied yet. Run again with --yes to copy them all.`));
+        }
+        print(`\n ${c.bold(`${notes.length} note${notes.length === 1 ? '' : 's'} from ${existsSync(source) ? basename(source) : source}`)}\n Pick the ones you want in your book.\n`);
+        notes = await (await import('../src/cli/menu.ts')).pickNotes(notes, (page) => store.page(page)?.title ?? titleFrom(page));
+        if (!notes.length) return print(dim('Nothing copied.'));
+      }
+      const clashes = notes.flatMap((n) => store.add({ ...n, source: `link ${source}` }).similar.filter((s) => s.opposite));
+      print(ok(`Copied ${notes.length} note${notes.length === 1 ? '' : 's'} into your book.`) + dim(' Change any with: samebook edit'));
+      if (clashes.length) print(clashText(clashes));
+      await shareChange(store);
+    },
+  },
+  {
+    names: ['backups'], group: 'Hidden', usage: 'samebook backups', summary: 'the copies Samebook makes each day',
+    run({ args }) {
+      if (args[0]) fail(`To bring one back: ${cmd(`samebook restore ${args[1] ?? '2026-12-19'}`)}`);
+      const list = dailyBackups();
+      if (!list.length) return print(dim('No daily copies yet. One is made each day the book is used.'));
+      print(title('Daily copies') + dim(`  ${backupsDir()}`));
+      for (const d of list) print(`  ${d}`);
+      print('\n' + dim('Bring one back with: samebook restore <date>'));
     },
   },
   {
     names: ['update', 'upgrade'], group: 'Setup and care', usage: 'samebook update', summary: 'get the newest Samebook and guides',
     async run() {
       await refreshGuides();
+      const { isNewer, latestVersion } = await import('../src/release.ts');
+      const latest = await latestVersion();
+      if (!latest) fail("Couldn't check for a new Samebook. Are you online?");
+      if (!isNewer(latest!, VERSION)) return print(ok(`Samebook v${VERSION} is the newest`));
       const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
-      if (existsSync(join(repo, '.git'))) return print(dim(`You're using a local copy. Update it with: cd ${repo} && git pull && bun install`));
-      print(title('Getting the newest Samebook…'));
-      execFileSync('bun', ['install', '-g', 'github:grtsnx/samebook'], { stdio: 'inherit' });
-      execFileSync(process.execPath, [join(repo, 'bin', 'samebook.ts'), 'connect', 'all'], { stdio: 'inherit' });
+      if (existsSync(join(repo, '.git'))) return print(`Samebook v${latest} is out. You're using a local copy, so update it with: ${cmd(`cd ${repo} && git pull && bun install`)}`);
+      print(title(`Getting Samebook v${latest}…`));
+      const { TOOLS } = await import('../src/connect.ts');
+      const connected = Object.keys(TOOLS).filter((t) => TOOLS[t]!.found() && TOOLS[t]!.status().plug);
+      execFileSync(process.execPath, ['install', '-g', 'github:grtsnx/samebook'], { stdio: 'inherit' });
+      if (connected.length) execFileSync(process.execPath, [join(repo, 'bin', 'samebook.ts'), 'connect', ...connected], { stdio: 'inherit' });
+      print(ok(`Samebook v${VERSION} → v${latest}. Restart any AI tool you have open.`));
     },
   },
   {
@@ -587,7 +911,7 @@ const QUICK_VERBS = new Set(QUICK.map((q) => q.verb));
 
 function mainHelp(): string {
   const out = ['', `  ${c.bold('Samebook')} ${dim(`v${VERSION}`)}  ${dim('· one book of your taste, read by all your AI helpers')}`];
-  for (const group of ['Everyday', 'Chapters', 'Setup and care'] as const) {
+  for (const group of ['Everyday', 'Chapters', 'Keep and share', 'Setup and care'] as const) {
     out.push('', `  ${title(group)}`);
     for (const x of COMMANDS.filter((y) => y.group === group && !QUICK_VERBS.has(y.names[0]!))) {
       out.push(`    ${cmd(`samebook ${x.names[0]}`.padEnd(24))}${dim(x.summary)}`);
@@ -617,46 +941,43 @@ function commandHelp(name: string): string {
 
 /** Check everything and say, in plain words, what to fix. */
 async function doctor(store: Store): Promise<void> {
-  const { TOOLS } = await import('../src/connect.ts');
   const { isSyncSetUp, sync } = await import('../src/sync.ts');
-  let problems = 0;
-  const line = (good: boolean | null, text: string): void => {
-    if (good === false) problems++;
-    print(`  ${good === null ? skip(text) : good ? ok(text) : bad(text)}`);
-  };
+  const { isNewer, latestVersion } = await import('../src/release.ts');
+  const { backupsIn, savedPlace } = await import('../src/backup.ts');
+  const synced = isSyncSetUp() ? sync(store).then(() => undefined, (e: unknown) => errorMessage(e)) : undefined;
+  const [latest, syncError, helpers] = await Promise.all([latestVersion(), synced, helperStates()]);
+  const choices = fixes(helpers);
 
-  print('\n' + title('Your book'));
-  line(true, `${store.list().length} notes in ${store.pages().length} chapters ${dim(`· ${join(samebookHome(), 'samebook.db')}`)}`);
-  const backups = listBackups().filter((f) => f.startsWith('samebook-'));
-  line(backups.length > 0, backups.length ? `${backups.length} daily backups ${dim(`· newest ${backups[0]?.replace(/^samebook-|\.db$/g, '')}`)}` : 'no backups yet');
+  const outdated = !!latest && isNewer(latest, VERSION);
+  if (outdated) choices.push({ label: `Get v${latest}`, args: ['update'] });
+  const version: CheckRow = outdated ? { good: false, text: `v${VERSION}`, more: `v${latest} is out` }
+    : latest ? { good: true, text: `v${VERSION}, the newest` }
+    : { good: true, text: `v${VERSION}`, more: "couldn't check for a newer one" };
 
-  print('\n' + title('AI helpers'));
-  const labels: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini' };
-  for (const [name, tool] of Object.entries(TOOLS)) {
-    const label = (labels[name] ?? name).padEnd(12);
-    if (!tool.found()) { line(null, `${label}not installed`); continue; }
-    const st = tool.status();
-    const mark = (on: boolean | null, word: string): string | null => (on === null ? null : `${word} ${on ? c.green('✓') : c.red('✗')}`);
-    const parts = [mark(st.plug, 'plug'), mark(st.hooks, 'hooks'), mark(st.reminder, 'reminder')].filter(Boolean).join(dim('  ·  '));
-    line(st.plug && st.hooks !== false && st.problems.length === 0, `${label}${parts}${st.problems.length ? c.yellow(`  (${st.problems.join('; ')})`) : ''}`);
-  }
+  const place = savedPlace(), last = place ? backupsIn(place)[0] : undefined;
+  let backup: CheckRow;
+  if (syncError) backup = { good: false, text: "Can't reach your repo", more: syncError.split('\n')[0] };
+  else if (synced) backup = { good: true, text: 'Safe in your private repo' };
+  else if (last) backup = { good: true, text: `Saved on ${last.label.slice(0, 10)}` };
+  else backup = { good: null, text: 'Only on this computer. To back it up: samebook backup' };
 
-  const { listGuides } = await import('../src/guides.ts');
-  print('\n' + title('Guides'));
-  const guides = listGuides();
-  for (const g of guides) line(true, `${g.title} ${dim(`v${g.version}`)}`);
-  if (!guides.length) line(null, 'none yet');
+  const saved = store.list().filter((n) => n.page !== LEARNING_PAGE), chapters = new Set(saved.map((n) => n.page)).size, notes = saved.length;
+  const some = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const label = (rows: CheckRow[], name: string): CheckRow[] => rows.map((x, i) => (i ? x : { ...x, label: name }));
+  const groups: CheckRow[][] = [
+    [{ ...version, label: 'Samebook' }, { label: 'Book', good: true, text: `${some(notes, 'note')} in ${some(chapters, 'chapter')}` }, { ...backup, label: 'Backup' }],
+    label([...helpers].sort((a, b) => Number(!!a.problem) - Number(!!b.problem)).map((h): CheckRow => h.state === 'missing'
+      ? { good: null, text: `${h.label} isn't on this computer` } : { good: h.state === 'ok', text: h.label, more: h.problem }), 'AI tools'),
+    label(placeGuides(store).map((g): CheckRow => ({ good: true, text: g.title, more: `v${g.version}, a page in ${g.chapterTitle}` })), 'Guides'),
+  ];
+  print(renderCheck(groups));
 
-  print('\n' + title('Sharing'));
-  if (!isSyncSetUp()) line(null, `off, this computer only ${dim('· turn on with: samebook sync setup <private repo>')}`);
-  else {
-    try { await sync(store); line(true, 'on, and the shared repository is reachable'); }
-    catch (e) { line(false, `on, but syncing failed: ${errorMessage(e)}`); }
-  }
-
-  print('\n' + (problems ? `${c.yellow(`${problems} thing${problems === 1 ? '' : 's'} to fix.`)} Usually this does it: ${cmd('samebook connect all')}`
-    : c.green('Everything looks good.')) + '\n');
-  if (problems) process.exitCode = 1;
+  const problems = groups.flat().filter((x) => x.good === false).length;
+  if (!problems) return print(` ${c.bold('Everything is working.')}\n`);
+  process.exitCode = 1;
+  const heading = problems === 1 ? 'One thing to fix' : `${problems} things to fix`;
+  if (!choices.length) return print(` ${c.bold(heading)}\n`);
+  await offer(heading, [...choices, { label: 'Leave it for now', args: [] }]);
 }
 
 // ---- main -----------------------------------------------------------------------

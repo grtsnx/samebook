@@ -6,12 +6,13 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { readFileSync } from 'node:fs';
 import { openStore, formatCompact, formatSimilar, formatHistory, formatPages, guessPage, DEFAULT_PAGE } from './store.ts';
-import { formatGuides, listGuides } from './guides.ts';
+import { formatSkills, SKILLS_PAGE } from './skills.ts';
+import { formatGuides, placeGuides } from './guides.ts';
 import { sync, syncSoon, isSyncSetUp } from './sync.ts';
 import { KINDS, OPENS, errorMessage } from './types.ts';
 import { VERSION } from './version.ts';
 
-const INSTRUCTIONS = `Samebook is the user's book of likes and rules, shared by all their AI helpers, split into chapters (general, design, coding...). The relevant chapters are usually given to you automatically; if not, call samebook_recall. Save lasting preferences the user states with samebook_remember. If it reports a clash, ask the user which wins. When unsure (is it lasting or just for this task? which chapter? what does a vague rule mean?), ask the user one short question before saving. Never save secrets. If the user says "samebook check", call samebook_recall and say whether it worked and which guides it lists, with their versions.`;
+const INSTRUCTIONS = `Samebook is the user's book of likes and rules, shared by all their AI helpers, split into chapters (general, design, coding...). Before you act on any task, have the relevant chapters: they are usually given to you automatically; if not, call samebook_recall first. Save lasting preferences the user states with samebook_remember. If it reports a clash, ask the user which wins. When unsure (is it lasting or just for this task? which chapter? what does a vague rule mean?), ask the user one short question before saving. Never save secrets. When you notice how the user likes to work without them saying it as a rule (they correct the same thing twice, or choose the same way again), save it once with noticed=true: it waits in their Learning chapter until they sort it, so don't follow it as a rule or interrupt them about it. If the user says "samebook check", call samebook_recall and say whether it worked and which guides it lists, with their versions.`;
 
 const text = (t: string): CallToolResult => ({ content: [{ type: 'text', text: t }] });
 const fail = (e: unknown): CallToolResult => ({ content: [{ type: 'text', text: `Error: ${errorMessage(e)}` }], isError: true });
@@ -28,17 +29,19 @@ export async function serve(): Promise<void> {
     inputSchema: {
       folder: z.string().optional(),
       topic: z.string().optional().describe('a few words about the task'),
-      pages: z.array(z.string()).optional().describe('chapter or guide names to open'),
+      pages: z.array(z.string()).optional().describe('chapter or guide names to open, or agent-skills for installed skills'),
     },
     annotations: { readOnlyHint: true },
   }, async ({ folder, topic, pages }) => {
     try {
-      const guides = listGuides();
+      const guides = placeGuides(store);
       const asked = guides.filter((g) => pages?.includes(g.name));
+      if (pages?.length === 1 && pages[0] === SKILLS_PAGE) return text(formatSkills(topic));
       const out = [
         formatGuides(guides.filter((g) => !asked.includes(g))),
         formatCompact(store.open({ folder, topic, pages }), { ids: true }),
-        ...asked.map((g) => `[Guide: ${g.title} v${g.version}]\n${readFileSync(g.path, 'utf8')}`),
+        ...asked.map((g) => `[Guide: ${g.title} v${g.version}, a page in ${g.chapterTitle}]\n${readFileSync(g.path, 'utf8')}`),
+        pages?.includes(SKILLS_PAGE) ? formatSkills(topic) : '',
       ].filter(Boolean).join('\n');
       return text(out || 'Nothing saved yet.');
     } catch (e) { return fail(e); }
@@ -51,10 +54,17 @@ export async function serve(): Promise<void> {
       text: z.string().min(1),
       page: z.string().optional().describe('chapter, e.g. design (default: best match, else general; made if new)'),
       why: z.string().optional(),
+      noticed: z.boolean().optional().describe('true when you noticed it and they did not state it; page is then your suggestion, why is what you saw'),
       replaces: z.string().optional().describe('id of a note this replaces'),
     },
-  }, async (args) => {
+  }, async ({ noticed, ...args }) => {
     try {
+      if (noticed) {
+        const note = store.learn({ ...args, source: who() });
+        if (!note) return text('They already have that, or said no to it before.');
+        changed();
+        return text(`Waiting in Learning #${note.id}`);
+      }
       const page = args.page ?? guessPage(store, args.text);
       const { note, existed, similar, replaced, newPage } = store.add({ ...args, page, source: who() });
       if (existed) return text(`Already saved #${note.id}`);

@@ -1,11 +1,18 @@
 import { test, expect } from 'bun:test';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openStore, formatOpened } from '../src/store.ts';
+import { jsonIn, readAnswer, type Understood } from '../src/cli/understand.ts';
+import { listGuides, newGuide, placeGuides, removeGuide } from '../src/guides.ts';
+import { isSnowing, withSnow } from '../src/cli/snow.ts';
+import { listSkills, skillsFor, skillsHint } from '../src/skills.ts';
+import { drawBook, renderChapters, renderCheck, renderNotes } from '../src/cli/render.ts';
+import { Line, matching, readCommand } from '../src/cli/session.ts';
+import { width } from '../src/cli/style.ts';
 import { stripTomlBlock, withNudge, withoutNudge } from '../src/connect.ts';
 import { parseRules, guessKind } from '../src/importer.ts';
 
@@ -228,7 +235,7 @@ test('cli + sync: two computers share pages and notes through a git repo', async
 
   cli(laptop, 'page', 'add', 'design', '--about', 'how things look');
   cli(laptop, 'add', 'Rounded corners', '--page', 'design', '--kind', 'like');
-  expect(cli(laptop, 'sync', 'setup', remote)).toContain('Sharing is on');
+  expect(cli(laptop, 'sync', 'setup', remote)).toContain('Your book is in that repo now');
   cli(desktop, 'sync', 'setup', remote);
   expect(cli(desktop, 'pages')).toContain('how things look');
   expect(cli(desktop, 'open', '--topic', 'design the hero')).toContain('Rounded corners');
@@ -387,6 +394,133 @@ test('hooks (small book): everything at the start, then nothing until something 
   }
 });
 
+test('hooks: old rules are given again, and a step is held once until they are', async () => {
+  const { contextFor, OLD_AT } = await import('../src/hooks.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const s = openStore();
+    const chat = join(tmp(), 'chat.jsonl');
+    const grow = (bytes: number, more = ''): void => writeFileSync(chat, 'some words '.repeat(Math.ceil(bytes / 11)).slice(0, bytes) + more);
+    const say = (event: string, more: object = {}): string => contextFor(s, { hook_event_name: event, session_id: 'long', cwd: '/tmp', transcript_path: chat, ...more });
+    const edit = (more: object = {}): string => say('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: '/a/button.tsx' }, ...more });
+
+    grow(100);
+    expect(edit()).toBe(''); // an empty book never holds anything
+    s.add({ kind: 'avoid', text: 'No purple gradients' });
+    say('SessionStart');
+    expect(edit()).toBe('');
+    grow(OLD_AT.act - 1_000);
+    expect(edit()).toBe('');
+    grow(1_000, `"data":"${'iVBORw0K'.repeat(OLD_AT.act)}"`); // a screenshot is a big file, but little to read
+    expect(edit()).toBe('');
+    grow(OLD_AT.act + 1_000);
+    expect(edit({ tool_name: 'mcp__samebook__samebook_recall' })).toBe('');
+    expect(edit()).toContain('avoid: No purple gradients');
+    expect(edit()).toBe(''); // the second try goes through
+    // a message brings them back sooner, before anything needs holding
+    grow(OLD_AT.act + OLD_AT.prompt + 5_000);
+    expect(say('UserPromptSubmit', { prompt: 'go on' })).toContain('No purple gradients');
+    expect(say('UserPromptSubmit', { prompt: 'go on' })).toBe('');
+    // the app shortened the chat
+    say('PreCompress');
+    expect(edit()).toContain('No purple gradients');
+    expect(edit()).toBe('');
+    // a helper the AI started has read nothing yet, unless it was told at its start
+    expect(edit({ agent_id: 'one' })).toContain('No purple gradients');
+    expect(edit({ agent_id: 'one' })).toBe('');
+    expect(say('SubagentStart', { agent_id: 'two' })).toContain('No purple gradients');
+    expect(edit({ agent_id: 'two' })).toBe('');
+    // no chat id: we could never tell the second try from the first, so nothing is held
+    expect(edit({ session_id: undefined })).toBe('');
+    // a new rule waits for the next message instead of holding a step
+    s.add({ text: 'Small functions' });
+    expect(edit()).toBe('');
+    expect(say('UserPromptSubmit', { prompt: 'next' })).toContain('Small functions');
+  } finally {
+    process.env.SAMEBOOK_HOME = prev;
+  }
+});
+
+test('hooks (big book): a step that needs an unread chapter is held for it', async () => {
+  const { contextFor } = await import('../src/hooks.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const s = openStore();
+    s.addPage({ name: 'design', about: 'buttons and colors' });
+    s.add({ page: 'design', text: 'Rounded corners' });
+    for (let i = 0; i < 60; i++) s.add({ page: 'archive', text: `An older preference about thing number ${i} that is quite long` });
+    const edit = (path: string): string => contextFor(s, { hook_event_name: 'PreToolUse', session_id: 'b', cwd: '/tmp', tool_name: 'Write', tool_input: { file_path: path } });
+    expect(contextFor(s, { hook_event_name: 'SessionStart', session_id: 'b', cwd: '/tmp' })).not.toContain('Rounded corners');
+    expect(edit('/a/server.log')).toBe('');
+    expect(edit('/a/buttons.css')).toContain('Rounded corners');
+    expect(edit('/a/buttons.css')).toBe('');
+  } finally {
+    process.env.SAMEBOOK_HOME = prev;
+  }
+});
+
+test('hooks: reading is never held, only changes', async () => {
+  const { onlyLooks } = await import('../src/hooks.ts');
+  for (const command of ['ls -la', 'cat a.ts | head -5', "sed -n 1,40p src/a.ts; wc -l b", 'cd /x && git status -s', 'git diff --stat | tail -1', 'grep -rn "x" . 2>/dev/null', 'rg foo 2>&1 | sort | uniq -c']) {
+    expect([command, onlyLooks('Bash', { command })]).toEqual([command, true]);
+  }
+  for (const command of ['rm a', 'cat a > b', 'cat a >> b', "sed -i '' s/a/b/ c", "sed -n 'w out' a", 'sort a -o b', 'git push', 'git commit -m x', 'echo $(rm a)', 'echo `rm a`', 'ls && npm i', 'ls\nrm a', 'cat a | tee b', 'ls & rm b', 'git diff --output=x', 'find . -delete', 'python3 x.py']) {
+    expect([command, onlyLooks('Bash', { command })]).toEqual([command, false]);
+  }
+  expect(onlyLooks('Write', { file_path: '/a' })).toBe(false);
+  expect(onlyLooks('Edit', null)).toBe(false);
+  for (const tool of ['mcp__notion__notion-get-users', 'mcp__x__search_docs', 'mcp__a__update_plan', 'MCP:read_page']) expect([tool, onlyLooks(tool, {})]).toEqual([tool, true]);
+  for (const tool of ['mcp__pencil__execute', 'mcp__notion__notion-create-pages', 'mcp__x__delete_list', 'MCP:save']) expect([tool, onlyLooks(tool, {})]).toEqual([tool, false]);
+});
+
+test('guides: one whose folder was moved can still be disconnected and made again', () => {
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const where = tmp();
+    newGuide('My emails', where);
+    rmSync(join(where, 'my-emails'), { recursive: true });
+    expect(listGuides()).toEqual([]);
+    expect(() => newGuide('My emails', where)).toThrow('already have');
+    expect(existsSync(join(where, 'my-emails'))).toBe(false);
+    removeGuide('my-emails');
+    expect(newGuide('My emails', where).name).toBe('my-emails');
+  } finally {
+    process.env.SAMEBOOK_HOME = prev;
+  }
+});
+
+test('hooks: holding a step is said the way each app expects', async () => {
+  const { formatFor } = await import('../src/hooks.ts');
+  expect(JSON.parse(formatFor('claude', 'PreToolUse', 'R')).hookSpecificOutput).toEqual({ hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'R' });
+  expect(JSON.parse(formatFor('codex', 'PreToolUse', 'R')).hookSpecificOutput.permissionDecision).toBe('deny');
+  expect(JSON.parse(formatFor('gemini', 'BeforeTool', 'R'))).toEqual({ decision: 'deny', reason: 'R' });
+  expect(JSON.parse(formatFor('cursor', 'preToolUse', 'R'))).toMatchObject({ permission: 'deny', agent_message: 'R' });
+  expect(formatFor('claude', 'PreToolUse', '')).toBe('');
+  expect(JSON.parse(formatFor('cursor', 'preToolUse', ''))).toEqual({ permission: 'allow' });
+});
+
+test('snow: only over the Christmas holidays, only on empty space, never over text or the book', () => {
+  for (const day of [20, 25, 31]) expect(isSnowing(new Date(2027, 11, day))).toBe(true);
+  for (const [month, day] of [[11, 19], [0, 1], [6, 25]] as const) expect(isSnowing(new Date(2027, month, day))).toBe(false);
+  const s = openStore(tmp());
+  s.add({ kind: 'like', text: 'Soft shadows' });
+  const book = drawBook(s.list());
+  const screen = [...book.map((l) => ` ${l}`), '\x1b[1mSamebook\x1b[22m says hello', '', ''];
+  const plain = (l: string): string => l.replace(/\x1b\[[0-9;]*m/g, '');
+  let flakes = 0;
+  for (let tick = 0; tick < 60; tick++) {
+    withSnow(screen, 70, tick).forEach((l, row) => {
+      expect(plain(l)).toHaveLength(70);
+      expect(plain(l).startsWith(plain(screen[row]!))).toBe(true);
+      flakes += plain(l).slice(plain(screen[row]!).length).trim() ? 1 : 0;
+    });
+  }
+  expect(flakes).toBeGreaterThan(100);
+});
+
 test('hooks: each app gets its own output shape, and bad input never breaks a chat', () => {
   const home = tmp();
   const env = { ...process.env, SAMEBOOK_HOME: home };
@@ -429,9 +563,11 @@ test('connect: hook settings are added once, removed cleanly, and leave other ho
   const c = await import('../src/connect.ts');
   const theirs = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] }, model: 'x' };
   const cmd = '"/bin/bun" "/x/bin/samebook.ts" hook claude';
-  const once = c.withJsonHooks(theirs, ['SessionStart', 'UserPromptSubmit'], cmd, { timeout: 10 });
-  expect(c.withJsonHooks(once, ['SessionStart', 'UserPromptSubmit'], cmd, { timeout: 10 })).toEqual(once);
-  expect(Object.keys(once.hooks as object).sort()).toEqual(['SessionStart', 'Stop', 'UserPromptSubmit']);
+  const events = { SessionStart: '', PreToolUse: '^(Edit|Write)$' };
+  const once = c.withJsonHooks(theirs, events, cmd, { timeout: 10 });
+  expect(c.withJsonHooks(once, events, cmd, { timeout: 10 })).toEqual(once);
+  expect(Object.keys(once.hooks as object).sort()).toEqual(['PreToolUse', 'SessionStart', 'Stop']);
+  expect((once.hooks as Record<string, { matcher?: string }[]>).PreToolUse?.[0]?.matcher).toBe('^(Edit|Write)$');
   expect(c.withoutJsonHooks(once)).toEqual(theirs);
 
   const cur = c.withCursorHooks({ version: 1, hooks: { afterFileEdit: [{ command: './fmt.sh' }] } }, '"/b" "/x/samebook.ts" hook cursor');
@@ -443,6 +579,10 @@ test('connect: hook settings are added once, removed cleanly, and leave other ho
   expect(c.withTomlHooks(withH, '"/b" "/x/samebook.ts" hook codex')).toBe(withH);
   expect(withH).toContain('[[hooks.UserPromptSubmit.hooks]]');
   expect(c.withoutTomlHooks(withH)).toBe(toml);
+  // Codex rewrote its file: markers gone, quotes changed, old copies left behind. Someone else's hook stays.
+  const copy = (e: string): string => `[[hooks.${e}]]\n[[hooks.${e}.hooks]]\ntype = "command"\ncommand = "\\"/b\\" \\"/x/samebook.ts\\" hook codex"\n\n`;
+  const other = '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "say done"\n';
+  expect(c.withoutTomlHooks(`${toml}\n${copy('SessionStart')}${copy('SessionStart')}${copy('UserPromptSubmit')}${other}`)).toBe(`${toml}\n${other}`);
 });
 
 // ---------------------------------------------------------------------------------
@@ -456,7 +596,7 @@ test('cli: quick saves, finding, friendly errors, help and the home screen', () 
   };
 
   // empty home screen points the way
-  expect(run().out).toContain('Your book is empty');
+  expect(run().out).toContain('Empty for now');
   // quick saves
   expect(run('avoid', 'No purple gradients', '-w', 'looks generic').out).toMatch(/Saved to General .*\[avoid\] No purple gradients #\w{6}/);
   expect(run('like', 'Soft shadows', '-p', 'design').out).toContain('Made a new chapter, Design');
@@ -540,7 +680,7 @@ function guideRepo(): { dir: string; publish(version: string, text: string, extr
   return {
     dir,
     publish(version, text, extra = {}) {
-      writeFileSync(join(dir, 'guide.json'), JSON.stringify({ name: 'taste', title: 'Taste', version, file: 'TASTE.md', about: 'designing UI', ...extra }));
+      writeFileSync(join(dir, 'guide.json'), JSON.stringify({ name: 'taste', title: 'Taste', version, file: 'TASTE.md', about: 'designing UI', chapter: 'design', ...extra }));
       writeFileSync(join(dir, 'TASTE.md'), text);
       git('add', '.');
       git('commit', '-q', '--allow-empty', '-m', version);
@@ -559,7 +699,7 @@ test('guides: connect once, helpers are told, and a new version reaches a chat a
     const guide = await connectGuide(repo.dir);
     const s = openStore();
     const say = (hook_event_name: string): string => contextFor(s, { hook_event_name, session_id: 'a', cwd: '/tmp', prompt: 'hi' });
-    expect(say('SessionStart')).toContain(`[Guide: Taste v0.1.0] For designing UI. Before a task like that, read all of ${guide.path}`);
+    expect(say('SessionStart')).toContain(`[Guide: Taste v0.1.0, a page in General] For designing UI. Before a task like that, read all of ${guide.path}`);
     expect(say('SessionStart')).toContain('is connected; 0 saved notes; guides: Taste v0.1.0.');
     expect(say('SessionStart')).toContain("saved rules win over a guide");
     expect(say('UserPromptSubmit')).toBe('');
@@ -619,11 +759,81 @@ test('guides: a helper without file access can read one through samebook_recall'
   const client = new Client({ name: 'test', version: '1' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [BIN, 'serve'], env }));
   try {
-    expect(textOf(await client.callTool({ name: 'samebook_recall', arguments: {} }))).toContain('[Guide: Taste v0.1.0] For designing UI');
+    expect(textOf(await client.callTool({ name: 'samebook_recall', arguments: {} }))).toContain('[Guide: Taste v0.1.0, a page in General] For designing UI');
     expect(textOf(await client.callTool({ name: 'samebook_recall', arguments: { pages: ['taste'] } }))).toContain('Talk first');
   } finally {
     await client.close();
   }
+});
+
+test('guides: a guide is a page in its chapter, or in General when the book has no such chapter', () => {
+  const store = openStore(tmp());
+  const guide = { name: 'taste', title: 'Taste', version: '1.0.0', file: 'T.md', about: 'designing UI', chapter: 'design', path: '/T.md' };
+  expect(placeGuides(store, [guide])[0]?.page).toBe('general');
+  store.addPage({ name: 'design' });
+  const placed = placeGuides(store, [guide]);
+  expect(placed[0]?.chapterTitle).toBe('Design');
+  const list = Bun.stripANSI(renderNotes([], store.pages(), { guides: placed }));
+  expect(list).toContain('Design · 0 notes');
+  expect(list).toContain('Taste v1.0.0');
+  expect(Bun.stripANSI(renderChapters(store.pages(), new Map(), placed))).toMatch(/Design.*\n.*└ Taste v1\.0\.0/);
+});
+
+test("prompt: the AI's answer is checked before anything happens", () => {
+  const store = openStore(tmp());
+  store.addPage({ name: 'design' });
+  const read = (a: unknown): Understood => readAnswer(a, store.pages());
+  expect(read({ notes: [{ text: ' No  purple\ngradients ', kind: 'avoid', chapter: 'design' }] }).notes).toEqual([{ text: 'No purple gradients', kind: 'avoid', page: 'design' }]);
+  expect(read({ notes: [{ text: 'x', kind: 'like', chapter: 'made-up' }] }).notes[0]?.page).toBe('general');
+  expect(read({ notes: [{ text: 'x', kind: 'nonsense' }, { text: '', kind: 'rule' }, null] }).notes).toEqual([]);
+  expect(read({ notes: [], command: 'find', words: '--all' }).command).toEqual(['find', '--', '--all']);
+  expect(read({ notes: [], command: 'rm', words: 'everything' }).command).toBeUndefined();
+  expect(read({ reply: 'hi\x1b[2Jthere' }).reply).toBe('hi [2Jthere');
+  expect(read(undefined).reply).toContain('/add');
+});
+
+test('learning: noticed things wait to be sorted, and are never handed out as rules', async () => {
+  const { contextFor } = await import('../src/hooks.ts');
+  const store = openStore(tmp());
+  store.addPage({ name: 'design', about: 'buttons, colors' });
+  store.add({ text: 'Reply in English' });
+  const seen = store.learn({ text: 'Prefers pill buttons', kind: 'like', page: 'design', why: 'changed them twice' })!;
+  expect(store.learned()).toMatchObject([{ suggested: 'design', note: { page: 'learning' } }]);
+  expect(contextFor(store, { hook_event_name: 'SessionStart' })).not.toContain('pill buttons');
+  expect(contextFor(store, { hook_event_name: 'UserPromptSubmit', prompt: 'learning about buttons' })).not.toContain('pill buttons');
+  expect(formatOpened(store.open({ topic: 'learning buttons' }))).not.toContain('pill');
+
+  expect(store.keep(seen.id, 'design')).toMatchObject({ page: 'design', tags: [] });
+  expect(contextFor(store, { hook_event_name: 'SessionStart' })).toContain('pill buttons');
+  expect(store.learned()).toEqual([]);
+  expect(() => store.keep(seen.id, 'general')).toThrow();
+
+  // Something they turned down isn't suggested again.
+  store.remove(store.learn({ text: 'Likes long emails' })!.id);
+  expect(store.learn({ text: 'likes long emails ' })).toBeUndefined();
+});
+
+test('guides: your own page counts at once, and updating or removing it never touches your folder', async () => {
+  const { listGuides, newGuide, removeGuide, updateGuides } = await import('../src/guides.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const where = tmp();
+    const mine = newGuide('My emails', where, { chapter: 'writing' });
+    expect(mine).toMatchObject({ name: 'my-emails', title: 'My emails', version: '0.1.0', chapter: 'writing' });
+    writeFileSync(join(where, 'my-emails', 'RULES.md'), 'my work');
+    expect(readFileSync(listGuides()[0]!.path, 'utf8')).toBe('my work');
+    expect(await updateGuides()).toEqual([{ name: 'my-emails', from: '0.1.0', to: '0.1.0' }]);
+    expect(() => newGuide('My emails', where)).toThrow('already');
+    removeGuide('my-emails');
+    expect(listGuides()).toEqual([]);
+    expect(readFileSync(join(where, 'my-emails', 'RULES.md'), 'utf8')).toBe('my work');
+  } finally { process.env.SAMEBOOK_HOME = prev; }
+});
+
+test('prompt: finds the JSON in a chatty answer', () => {
+  expect(jsonIn('Sure!\n```json\n{"notes":[{"a":1}]}\n```')).toEqual({ notes: [{ a: 1 }] });
+  expect(() => jsonIn('no idea')).toThrow('right shape');
 });
 
 test('guides: connect and disconnect take a guide or an AI helper, and catch typos', () => {
@@ -642,4 +852,232 @@ test('guides: connect and disconnect take a guide or an AI helper, and catch typ
   expect(run('disconnect', 'cluade')).toContain('Did you mean claude?');
   expect(run('disconnect', 'taste')).toContain('Removed taste');
   expect(run('guides')).toContain('No guides yet');
+});
+
+/** Runs the real command with its own book. */
+function commandLine(home = tmp()): { home: string; run(...args: string[]): string } {
+  return { home, run: (...args) => {
+    const r = Bun.spawnSync([process.execPath, BIN, ...args], { env: { ...process.env, SAMEBOOK_HOME: home, NO_COLOR: '1' } });
+    return r.stdout.toString() + r.stderr.toString();
+  } };
+}
+
+test('backup and restore: to any folder, onto a new computer, and back in time', () => {
+  const a = commandLine(), usb = tmp();
+  a.run('rule', 'Use tabs', '-p', 'coding');
+  a.run('avoid', 'Purple gradients', '-p', 'design');
+  expect(a.run('backup', join(usb, 'nope'))).toContain("there's no folder");
+  expect(a.run('backup', usb)).toContain('Saved 2 notes');
+  a.run('rule', 'Added later', '-p', 'extra');
+  expect(a.run('backup')).toContain('Saved 3 notes'); // remembers the folder, and never writes over a backup
+  const files = readdirSync(usb).sort();
+  expect(files.length).toBe(2);
+  const first = join(usb, files.find((f) => /\d{2}\.json$/.test(f) && !/-2\.json$/.test(f))!);
+
+  // a new computer
+  const b = commandLine();
+  expect(b.run('restore', first)).toContain('Your book is back, with 2 notes');
+  expect(b.run('list')).toContain('Purple gradients');
+
+  // going back asks first, drops what came later, and can itself be undone
+  expect(a.run('restore', first)).toContain('--yes');
+  expect(a.run('list')).toContain('Added later');
+  const back = a.run('restore', first, '--yes');
+  expect(back).toContain('with 2 notes');
+  expect(a.run('list')).not.toContain('Added later');
+  expect(a.run('chapters')).not.toContain('extra');
+  expect(a.run('restore', /samebook restore "(.+)"/.exec(back)![1]!, '--yes')).toContain('with 3 notes');
+
+  // import adds without taking anything away
+  b.run('rule', 'Only on b');
+  expect(b.run('import', join(usb, files.find((f) => /-2\.json$/.test(f))!))).toContain('Added 1 notes');
+  expect(b.run('list')).toContain('Only on b');
+
+  writeFileSync(join(usb, 'other.json'), '{"hello":1}');
+  expect(b.run('restore', join(usb, 'other.json'), '--yes')).toContain("isn't a Samebook backup");
+  expect(b.run('list')).toContain('Only on b');
+});
+
+test('restore: a restored book wins over newer changes on a synced computer', () => {
+  const a = openStore(tmp()), b = openStore(tmp());
+  const { note } = a.add({ text: 'Old wording' });
+  const old = a.dump();
+  a.update(note.id, { text: 'New wording' });
+  a.add({ text: 'Added later' });
+  b.merge(a.dump());
+  a.restoreFrom(old);
+  b.merge(a.dump());
+  a.merge(b.dump());
+  for (const s of [a, b]) expect(s.list().map((n) => n.text)).toEqual(['Old wording']);
+});
+
+test('share and link: only the chosen chapters, shown before copying, with bad notes left out', () => {
+  const ada = commandLine(), me = commandLine(), repo = guideRepo();
+  ada.run('like', 'Soft shadows', '-p', 'design');
+  ada.run('rule', 'My private thing', '-p', 'personal');
+  const r = Bun.spawnSync([process.execPath, BIN, 'share', 'design'], { cwd: repo.dir, env: { ...process.env, SAMEBOOK_HOME: ada.home } });
+  expect(r.stdout.toString()).toContain('Put 1 notes in samebook-design.json');
+  const file = join(repo.dir, 'samebook-design.json');
+  expect(readFileSync(file, 'utf8')).not.toContain('private');
+
+  expect(me.run('link', file)).toContain('nothing copied yet');
+  expect(me.run('list')).not.toContain('Soft shadows');
+  repo.publish('0.1.0', 'x'); // the same file, from a git repo
+  expect(me.run('link', repo.dir, '--yes')).toContain('Copied 1 note into');
+  expect(me.run('list', 'design')).toContain('Soft shadows');
+  expect(me.run('link', file)).toContain('Nothing new there');
+
+  const odd = join(tmp(), 'odd.json');
+  writeFileSync(odd, JSON.stringify({ notes: [
+    { kind: 'rule', page: 'design', text: 'Two\nlines' }, { kind: 'rule', text: 'password: hunter2' }, { kind: 'boss', text: 'x' },
+    { kind: 'rule', text: 'y'.repeat(600) }, { kind: 'rule', text: 'Gone', deleted_at: '2026-01-01' }, null] }));
+  expect(me.run('link', odd, '--yes')).toContain('Copied 1 note into');
+  expect(me.run('list')).toContain('Two lines');
+  expect(me.run('link', join(repo.dir, 'guide.json'))).toContain('no shared notes');
+});
+
+test('release: versions compare as numbers', async () => {
+  const { isNewer } = await import('../src/release.ts');
+  expect(isNewer('0.12.0', '0.9.0')).toBe(true);
+  expect(isNewer('0.9.0', '0.9.0')).toBe(false);
+  expect(isNewer('0.9.9', '1.0.0')).toBe(false);
+});
+
+test('the book drawing has one coloured line per note, newest 12, and stays the same width', () => {
+  const store = openStore(tmp());
+  for (let i = 0; i < 14; i++) store.add({ text: `Rule number ${i} about topic ${'x'.repeat(i * 9)}`, kind: 'rule', page: 'general' });
+  const count = (lines: string[]): number => lines.join('\n').match(/━+/g)?.length ?? 0;
+  const full = drawBook(store.list());
+  expect(count(full)).toBe(12);
+  expect(count(drawBook(store.list().slice(0, 3)))).toBe(3);
+  expect(count(drawBook([]))).toBe(0);
+  expect(new Set([...full, ...drawBook([])].map(width))).toEqual(new Set([31]));
+});
+
+test('check marks what needs fixing with a symbol and words, not only colour', () => {
+  const text = Bun.stripANSI(renderCheck([[{ label: 'Book', good: true, text: '2 notes' }], [{ label: 'AI tools', good: false, text: 'Codex', more: "It isn't connected" }, { good: null, text: 'No Gemini' }]]));
+  expect(text).toContain(' Book        ✓ 2 notes');
+  expect(text).toMatch(/AI tools {4}! Codex +It isn't connected/);
+  expect(text).toContain('- No Gemini');
+});
+
+/** Runs install.sh on a pretend computer. Bun's own installer is replaced by a small stand-in. */
+function runInstaller(bunVersion: string | null, args: string[]): { text: string; code: number; bun: string } {
+  const home = tmp(), bin = join(home, 'bin'), calls = join(home, 'calls');
+  mkdirSync(bin);
+  const fakeBun = (version: string): string => `#!/bin/sh
+echo "$*" >> "${calls}"
+case "$1" in
+  --version) echo ${version} ;;
+  pm) echo "${bin}" ;;
+  install) printf '#!/bin/sh\\necho "samebook $*" >> "${calls}"\\n' > "${bin}/samebook"; chmod +x "${bin}/samebook" ;;
+esac
+`;
+  if (bunVersion) { writeFileSync(join(bin, 'bun'), fakeBun(bunVersion)); chmodSync(join(bin, 'bun'), 0o755); }
+  const installer = join(home, 'bun-installer');
+  writeFileSync(installer, `mkdir -p "$HOME/.bun/bin"\ncat > "$HOME/.bun/bin/bun" <<'END'\n${fakeBun('1.4.0')}END\nchmod +x "$HOME/.bun/bin/bun"\n`);
+  const r = Bun.spawnSync(['perl', '-MPOSIX', '-e', 'POSIX::setsid(); exec @ARGV', 'sh', join(import.meta.dir, '../install.sh'), ...args], {
+    env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, BUN_INSTALLER: `file://${installer}` },
+  });
+  return { text: r.stdout.toString() + r.stderr.toString(), code: r.exitCode ?? -1, bun: existsSync(calls) ? readFileSync(calls, 'utf8') : '' };
+}
+
+test('several helpers can open a brand new book at the same moment', async () => {
+  const env = { ...process.env, SAMEBOOK_HOME: tmp() };
+  const errors = await Promise.all(Array.from({ length: 6 }, async () => {
+    const p = Bun.spawn([process.execPath, BIN, 'chapters'], { env, stdout: 'ignore', stderr: 'pipe' });
+    return new Response(p.stderr).text();
+  }));
+  expect(errors.join('')).toBe('');
+});
+
+const SLASH = ['list', 'like', 'link', 'find', 'backup'].map((name) => ({ name, summary: name }));
+
+test('prompt: only a line that starts with "/" is a command', () => {
+  expect(readCommand('/find "two words" -p design')).toEqual(['find', 'two words', '-p', 'design']);
+  expect(readCommand("/avoid shouting, don't")).toEqual(['avoid', 'shouting,', "don't"]);
+  expect(readCommand('list')).toBeUndefined();
+  expect(readCommand('/ ')).toBeUndefined();
+  expect(readCommand('')).toBeUndefined();
+});
+
+test('prompt: "/" lists commands, the closest names first', () => {
+  const names = (typed: string): string[] => matching(typed, SLASH).map((x) => x.name);
+  expect(names('/')).toHaveLength(5);
+  expect(names('/li')).toEqual(['list', 'like', 'link']);
+  expect(names('/ck')).toEqual(['backup']);
+  expect(names('/list design')).toEqual([]);
+  expect(names('li')).toEqual([]);
+});
+
+test('prompt: moving and deleting inside the line', () => {
+  const line = new Line();
+  line.press('', 'héllo wörld', false);
+  line.press('w', '', true);
+  expect(line.text).toBe('héllo ');
+  line.press('a', '', true);
+  line.press('', 'x', false);
+  line.press('right', '', false);
+  line.press('backspace', '', false);
+  expect(line.text).toBe('xéllo ');
+  line.press('e', '', true);
+  line.press('u', '', true);
+  expect(line.text).toBe('');
+});
+
+test('installer: never installs Bun without a yes', () => {
+  const r = runInstaller(null, []);
+  expect(r.code).toBe(1);
+  expect(r.text).toContain('Nothing was installed');
+  expect(r.bun).toBe('');
+});
+
+test('installer: installs Bun after a yes, then Samebook, then sets it up', () => {
+  const r = runInstaller(null, ['--yes']);
+  expect(r.text).not.toContain('!');
+  expect(r.code).toBe(0);
+  expect(r.bun).toContain('install -g github:grtsnx/samebook');
+  expect(r.bun).toContain('samebook setup');
+});
+
+test('installer: leaves a good Bun alone, and asks before updating an old one', () => {
+  const good = runInstaller('1.4.4', []);
+  expect(good.code).toBe(0);
+  expect(good.text).not.toContain('Bun');
+  expect(good.bun).not.toContain('upgrade');
+  const old = runInstaller('1.3.14', []);
+  expect(old.code).toBe(1);
+  expect(old.text).toContain('Nothing was changed');
+  expect(runInstaller('1.3.14', ['--yes']).bun).toContain('upgrade');
+});
+
+test('agent skills: one list from every AI tool, repeats merged, broken ones left out', () => {
+  const home = tmp();
+  const skill = (folder: string, name: string, text: string): void => {
+    mkdirSync(join(home, folder, name), { recursive: true });
+    writeFileSync(join(home, folder, name, 'SKILL.md'), text);
+  };
+  skill('.claude/skills', 'pdf', '---\nname: pdf\ndescription: "Read and fill PDF files"\n---\nBody');
+  skill('.codex/skills', 'pdf', '---\nname: pdf\ndescription: another copy\n---\n');
+  skill('.agents/skills', 'charts', '---\nname: charts\ndescription: >\n  Draw charts\n  from numbers\nlicense: MIT\n---\n');
+  skill('.gemini/skills', 'no-header', 'just text');
+  mkdirSync(join(home, '.cursor/skills/empty'), { recursive: true });
+  skill('plugin/skills', 'deploy', '---\nname: deploy\ndescription: Ship it\n---\n');
+  mkdirSync(join(home, '.claude/plugins'), { recursive: true });
+  writeFileSync(join(home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ plugins: { 'x@y': [{ installPath: join(home, 'plugin') }] } }));
+
+  const skills = listSkills(home);
+  expect(skills.map((s) => s.name)).toEqual(['charts', 'deploy', 'no-header', 'pdf']);
+  expect(skills[0]?.about).toBe('Draw charts from numbers');
+  expect(skills[3]).toMatchObject({ about: 'Read and fill PDF files', tools: ['Claude Code', 'Codex'] });
+  expect(skillsFor('fill in a pdf form', skills).map((s) => s.name)).toEqual(['pdf']);
+  expect(skillsFor('', skills)).toHaveLength(4);
+  expect(listSkills(tmp())).toEqual([]);
+
+  // a message points out a fitting skill, but not to a tool that already has it, and not twice
+  const neon = { name: 'neon-postgres', about: 'Databases on Neon', path: '/s', tools: ['Claude Code'] };
+  expect(skillsHint('put it on neon postgres', [neon], 'codex')).toEqual([neon]);
+  expect(skillsHint('put it on neon postgres', [neon], 'claude')).toEqual([]);
+  expect(skillsHint('put it on neon postgres', [neon], 'codex', ['neon-postgres'])).toEqual([]);
+  expect(skillsHint('a neon sign', [neon], 'codex')).toEqual([]);
 });

@@ -1,6 +1,6 @@
 import * as React from "react"
 
-import { api, type Note, type Page } from "@/lib/api"
+import { api, type GuidePage, type Note, type Page } from "@/lib/api"
 import { DEFAULT_PAGE } from "@/lib/book"
 import { notify } from "@/lib/notify"
 
@@ -41,6 +41,7 @@ export interface Book {
   pages: Page[]
   /** every note, including forgotten and replaced ones */
   notes: Note[]
+  guides: GuidePage[]
   loading: boolean
   error?: string
   reload: () => Promise<void>
@@ -51,15 +52,17 @@ export interface Book {
 export function useBook(): Book {
   const [pages, setPages] = React.useState<Page[]>([])
   const [notes, setNotes] = React.useState<Note[]>([])
+  const [guides, setGuides] = React.useState<GuidePage[]>([])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string>()
 
   const reload = React.useCallback(
     () =>
-      Promise.all([api.pages(), api.notes(true)])
-        .then(([p, n]) => {
+      Promise.all([api.pages(), api.notes(true), api.guides()])
+        .then(([p, n, g]) => {
           setPages(p)
           setNotes(n)
+          setGuides(g)
           setError(undefined)
         })
         .catch((e: unknown) =>
@@ -91,5 +94,5 @@ export function useBook(): Book {
     [reload]
   )
 
-  return { pages, notes, loading, error, reload, run }
+  return { pages, notes, guides, loading, error, reload, run }
 }

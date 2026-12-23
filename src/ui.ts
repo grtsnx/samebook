@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { join, dirname, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { placeGuides } from './guides.ts';
 import { openStore, type Store } from './store.ts';
 import { syncSoon } from './sync.ts';
 import { VERSION } from './version.ts';
@@ -74,6 +75,9 @@ export function startUi({ port = 4317, open = true, store = openStore() }: UiOpt
       }
       if (section === 'open' && req.method === 'GET') {
         return send(200, store.open({ topic: url.searchParams.get('topic') ?? undefined, folder: url.searchParams.get('folder') }));
+      }
+      if (section === 'guides' && req.method === 'GET') {
+        return send(200, placeGuides(store).map(({ name, title, version, about, page }) => ({ name, title, version, about, page })));
       }
       if (section === 'pages') {
         if (req.method === 'GET' && !id) return send(200, store.pages());

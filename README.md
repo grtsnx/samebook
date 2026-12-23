@@ -39,39 +39,41 @@ flowchart LR
 
 ## Set it up
 
-It takes a few minutes. You'll paste some commands into the Terminal, the app on your computer where you type commands.
-
-1. Install [Bun](https://bun.sh), the free tool that runs Samebook. Skip this if you have it.
-
-   ```bash
-   curl -fsSL https://bun.sh/install | bash
-   ```
-
-2. Close the Terminal and open it again.
-3. Install Samebook:
+1. Open the Terminal, the app on your computer where you type commands.
+2. Paste this and press Enter:
 
    ```bash
-   bun install -g github:grtsnx/samebook
+   curl -fsSL https://raw.githubusercontent.com/grtsnx/samebook/main/install.sh | sh
    ```
 
-4. Connect it to the AI tools on your computer:
+3. Restart any AI tool you had open.
 
-   ```bash
-   samebook connect all
-   ```
+Samebook runs on [Bun](https://bun.sh), a free tool. If you don't have it, the installer asks before it adds it.
 
-5. Add a few ready-made chapters to your book:
+It then connects your AI tools and adds a few ready-made chapters. It also asks if you'd like [Taste](https://github.com/grtsnx/taste), my design guide.
 
-   ```bash
-   samebook starter
-   ```
+<details>
+<summary><b>Install it yourself instead</b></summary>
 
-6. Restart any AI tool you had open.
+<br>
+
+You need Bun 1.4 or newer.
+
+```bash
+bun install -g github:grtsnx/samebook
+samebook setup
+```
+
+</details>
 
 ### Check that it worked
 
 - **In any AI tool:** start a new chat and type `samebook check`. It should say that Samebook is connected, and list your guides.
 - **In the Terminal:** type the same thing. You'll see a tick next to each tool that's connected.
+
+<img src="docs/terminal/check.png" alt="samebook check: a tick next to Samebook, the book, its backup, each AI tool and the Taste guide" width="640">
+
+If something is wrong, it says what, and offers to fix it.
 
 > [!IMPORTANT]
 > **Using Codex?** The next time you open it, it'll ask you to review some new hooks. Hooks are how Samebook hands your rules to Codex, so say yes.
@@ -80,7 +82,7 @@ It takes a few minutes. You'll paste some commands into the Terminal, the app on
 > **Using Cursor?** It only lets Samebook in at the start of a chat. To help it remember later on, open **Cursor → Settings → Rules → User Rules** and paste this:
 >
 > ```text
-> Follow my saved rules from Samebook (call samebook_recall with the folder and topic at the start of a task). Save lasting preferences I state with samebook_remember.
+> Before you do anything, follow my saved rules from Samebook (call samebook_recall with the folder and topic first). Save lasting preferences I state with samebook_remember.
 > ```
 
 ## Use it
@@ -91,7 +93,7 @@ Just talk to your AI the way you already do. When you say something you'll want 
 - *"I like rounded corners and lots of white space. Put that in the design chapter."*
 - *"We went with Postgres for the database."*
 
-From then on, all your AI tools can follow it. You don't need to remind them to check the book.
+From then on, your AI tools are told to check the book before they start anything. You don't need to remind them.
 
 **Changed your mind?** Say so. If the new rule clashes with an old one, your AI asks which one wins.
 
@@ -106,11 +108,25 @@ From then on, all your AI tools can follow it. You don't need to remind them to 
 | 🔴 **Avoid** | never do this | *No purple gradients* |
 | 🟣 **Decision** | already decided, don't reopen it | *We use Postgres* |
 
+## See what your AI noticed
+
+You don't always say your rules out loud. When an AI tool notices one, such as the same correction twice, it saves it in a chapter called **Learning**.
+
+Nothing in Learning is followed until you say so. To go through it:
+
+```bash
+samebook learning
+```
+
+<img src="docs/terminal/learning.png" alt="One thing in Learning, with the choices: put it in Design, choose another chapter, forget it, or decide later" width="640">
+
+Samebook suggests the chapter. If you say "That's not me", it won't come up again.
+
 ## Chapters
 
 Your AI doesn't need your favourite fonts while it's fixing a database. So the book is split into chapters, and Samebook opens the ones that fit the task.
 
-`samebook starter` gives you these:
+`samebook setup` gives you these:
 
 | Chapter | Opens when the task is about… |
 |---|---|
@@ -137,17 +153,46 @@ You can make your own chapter too. Just ask: "save this in a new *Marketing* cha
 
 You can also pin a chapter to a project folder, and it'll open whenever you work there.
 
+### Agent skills
+
+A skill is a set of instructions you install for an AI tool. Yours are probably spread over several tools.
+
+Samebook lists them all in one chapter, **Agent skills**. Now Codex can find a skill you installed for Claude.
+
+```bash
+samebook skills          # every skill on this computer
+samebook skills deploy   # the ones about something
+```
+
+New skills show up on their own. Nothing is copied, so your backups don't include them.
+
+Every AI tool you've connected can use every skill. If one fits what you just asked for, Samebook points your AI to it.
+
+### What if your AI forgets in a long chat?
+
+It happens. Your rules are read at the start, then hours of work pile up on top of them.
+
+So Samebook brings them back:
+
+- **When you send a message** in a chat that has grown long, your rules go with it.
+- **Before your AI changes something,** if your rules are far behind, Samebook holds that one step. Your AI reads the rules, fixes the step if it breaks one, then carries on.
+- **When a helper joins in.** Some AI tools start other agents to help. Those get your rules too.
+
+You may see "Samebook held this step" now and then. That's it working, and you don't have to do anything.
+
+It makes sure your AI has read your rules. It can't promise your AI follows every one, so tell it when it slips.
+
 ### Does it slow things down or cost more?
 
 Barely. AI tools charge by how much text they read, so Samebook sends as little as it can.
 
-A small book is sent once, at the start of a chat. A bigger one is sent a chapter at a time, when a task needs it. Nothing is sent twice in the same chat unless it changed.
+A small book is sent once, at the start of a chat. A bigger one is sent a chapter at a time, when a task needs it. In a short chat, nothing is sent twice unless it changed. In a long one, your rules are sent again from time to time so they aren't forgotten.
 
 ## Add a guide
 
-A note is one line. A guide is a whole document of rules that someone else wrote and keeps up to date.
+A note is one line. A guide is a whole page of rules that someone else wrote and keeps up to date. It sits inside a chapter.
 
-[Taste](https://github.com/grtsnx/taste) is one I made. It helps your AI design clean websites and apps:
+[Taste](https://github.com/grtsnx/taste) is one I made. It's a page in your Design chapter, and helps your AI design clean websites and apps:
 
 ```bash
 samebook connect taste
@@ -173,36 +218,53 @@ samebook disconnect taste   # remove it
 
 <br>
 
-1. Write your rules in a file, such as `RULES.md`.
-2. Next to it, add a file called `guide.json`:
+Anyone can make one, for themselves or for everyone:
 
-   ```json
-   {
-     "name": "my-emails",
-     "title": "My emails",
-     "version": "0.1.0",
-     "file": "RULES.md",
-     "about": "writing emails to customers"
-   }
-   ```
+```bash
+samebook guides new "My emails" -p writing --about "writing emails to customers"
+```
 
-   Your AI reads `about` to decide when it needs the guide, so say what the guide is for.
-3. Put both files in a GitHub repository.
-4. Share the command, with your own names in it:
+- You get a folder with two files. Write your rules in `RULES.md`.
+- Your AI tools can read it right away.
+- `--about` tells them when they need it.
 
-   ```bash
-   samebook connect your-name/your-repo
-   ```
+To share it, put the folder on GitHub. Other people run this, with your names in it:
 
-When you change your rules, raise the `version` too. People only get your changes when that number changes.
+```bash
+samebook connect your-name/your-repo
+```
+
+When you change your rules, raise the `version` in `guide.json` too. People only get your changes when that number changes.
 
 </details>
 
 ## Use the Terminal
 
-You don't have to, but it's quick. Type `samebook` on its own to see your book at a glance.
+You don't have to, but it's quick. Type `samebook` and it fills the window:
 
-To save something, say what kind of note it is:
+<img src="docs/terminal/home.png" alt="The Samebook home screen: an open book with one coloured line per note, then your notes, AI tools, guides, skills and what is waiting in Learning" width="640">
+
+Each coloured line in the book is one of your notes, up to the newest 12. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to leave, and your terminal is back as it was.
+
+### Just type it
+
+Say it the way you'd say it to a friend:
+
+<img src="docs/terminal/just-type.png" alt="Typing: stop using purple gradients, and i like big round buttons. Samebook sorts it into one thing to avoid and one like, both in Design, and asks before saving" width="640">
+
+- An AI tool you're signed in to works out the kind and the chapter.
+- You see the answer first. Nothing is saved until you say yes.
+- You can ask too, like "what do I have about buttons?"
+
+It uses Claude Code, Codex, Gemini or Cursor, whichever it finds first. What you type goes to that AI, and counts towards your plan with them.
+
+### Or use a command
+
+Type `/` to see the commands, or `/all` for every one. These work without an AI.
+
+<img src="docs/terminal/commands.png" alt="The list of commands that opens when you type a slash" width="640">
+
+You can also run any of them without opening Samebook first. Put `samebook` in front instead of `/`:
 
 ```bash
 samebook avoid "purple gradients" -w "looks generic"
@@ -211,7 +273,7 @@ samebook rule "small functions, early returns"
 samebook decide "we use Postgres for the database"
 ```
 
-Samebook picks the chapter from your words. To choose it yourself, add `-p design`. If you'd rather be asked step by step, type `samebook add`.
+Samebook picks the chapter from your words. To choose it yourself, add `-p design`.
 
 To find things again:
 
@@ -245,10 +307,11 @@ samebook find <words>
 samebook edit [id]                       # pick from a list if you leave out the id
 samebook rm [id]                         # forget (can be undone)
 samebook undo                            # bring back the last note you forgot
-samebook restore [id]                    # bring back any forgotten note
 samebook history [id]
 samebook open [task words]
 samebook ui
+samebook learning                        # sort what your AI tools noticed
+samebook skills [words]                  # agent skills on this computer
 ```
 
 **Chapters**
@@ -263,20 +326,30 @@ samebook chapter edit design --always             # open it for every task
 samebook chapter rm writing                       # its notes move to General
 ```
 
-**Everything else**
+**Keep and share**
 
 ```bash
-samebook starter          # add the ready-made chapters
+samebook backup [folder | private git repo]
+samebook restore [backup | date | note id]
+samebook import [backup | rule files]
+samebook share [chapters]
+samebook link <file | github-user/repo>
+samebook backups          # list the daily copies
+samebook sync             # send and get changes right now
+samebook sync off
+```
+
+**Setup and care**
+
+```bash
+samebook setup            # start here
 samebook check            # check that it's all connected and working
-samebook import           # bring in rules you already wrote elsewhere
-samebook backups          # list daily backups
-samebook backups restore 2026-12-19
-samebook connect <guide>   # add a guide, by name or github-user/repo
-samebook guides [update]
+samebook update           # get the newest Samebook and guides
+samebook connect <guide>  # add a guide, by name or github-user/repo
 samebook disconnect <guide>
-samebook sync setup <private repo>
-samebook update
+samebook guides [update | new <name>]
 samebook connect all | disconnect all
+samebook starter          # add the ready-made chapters
 samebook completion install   # press Tab to fill in commands, chapters and notes
 samebook help [command]
 ```
@@ -285,39 +358,97 @@ Add `--json` to `list` or `chapters` to get data for scripts. To turn colour off
 
 </details>
 
-## Bring in rules you already have
+## Back up your book
 
-Maybe you've already written rules in a `CLAUDE.md`, `AGENTS.md` or Cursor rules file. Samebook can read them:
+```bash
+samebook backup
+```
+
+It asks where to save, then remembers your answer. You can also say where yourself:
+
+```bash
+samebook backup /Volumes/MyUSB      # a USB stick, iCloud Drive, or any folder
+samebook backup you/my-samebook     # a private GitHub repository
+```
+
+- **A folder** gets a new file each time. Your older backups stay there.
+- **A private GitHub repository** updates itself after every change.
+
+## Bring your book back
+
+```bash
+samebook restore
+```
+
+Pick a backup from the list. On a new computer, install Samebook and point to your backup:
+
+```bash
+samebook restore /Volumes/MyUSB
+```
+
+Restoring replaces the book you have, so it asks first. It also saves a copy of your current book, and tells you how to go back to it.
+
+Guides aren't in the backup yet, so connect them again on a new computer.
+
+## Use it on more than one computer
+
+1. Create an empty **private** repository on GitHub. Only you can see what's in it.
+2. On each computer, run this with your own GitHub name:
+
+   ```bash
+   samebook backup YOUR-NAME/my-samebook
+   ```
+
+Your computers now stay in step on their own. If you change the same note on two of them, the newest change wins.
+
+To stop, run `samebook sync off`. Your book stays where it is.
+
+> [!WARNING]
+> Keep that repository private. It holds everything in your book.
+
+## Add rules you already have
 
 ```bash
 samebook import
 ```
 
-It shows you the rules it found, and you untick the ones you don't want. It skips code examples and anything that looks like a password.
+- **Rules files:** it looks for `CLAUDE.md`, `AGENTS.md` and Cursor rules. You untick what you don't want.
+- **A backup:** add its file name, and its notes join the ones you have. Nothing is taken away.
 
-## Use it on more than one computer
+## Copy from someone else's Samebook
 
-Your book can travel through a private GitHub repository, which is a folder on GitHub that only you can see.
+Your book is private, so nobody can copy from it unless you share something.
 
-1. Create an empty **private** repository on GitHub. Call it something like `my-samebook`.
-2. On each computer, run this with your own GitHub name:
+**To share,** pick the chapters:
 
-   ```bash
-   samebook sync setup https://github.com/YOUR-NAME/my-samebook.git
-   ```
+```bash
+samebook share design
+```
 
-After that, changes travel on their own. To send them right away, run `samebook sync`.
+You'll get a file called `samebook-design.json`. It only has the notes from that chapter. Read it, then send it to them or put it in a GitHub repository.
 
-If you change the same note on two computers, the newest change wins. To stop sharing, run `samebook sync off`. Your book stays where it is.
+**To copy,** use the file or the repository:
 
-Guides don't travel with your book yet, so connect them on each computer.
+```bash
+samebook link samebook-design.json
+samebook link ada/rules
+```
 
-> [!WARNING]
-> Keep that repository private. It holds everything in your book.
+<img src="docs/terminal/link.png" alt="Choosing which of five shared notes to copy" width="640">
+
+You see every note first, and pick the ones you want. It's a copy, so their later changes won't reach you.
+
+## Get new versions of Samebook
+
+```bash
+samebook update
+```
+
+It gets the newest Samebook and the newest version of your guides. `samebook check` tells you when there's a new one.
 
 ## Your data
 
-Your book is saved in `~/.samebook` on your own computer. It never leaves unless you turn on sharing, and then it only goes to your repository. The AI tools you connect do read your rules, the same way they read your messages.
+Your book is saved in `~/.samebook` on your own computer. It only leaves when you back it up or share a chapter, and it only goes where you say. The AI tools you connect do read your rules, the same way they read your messages.
 
 - **Passwords:** Samebook refuses to save anything that looks like a password or key.
 - **Backups:** it keeps a copy of your book for each of the last 14 days you used it.
@@ -327,11 +458,11 @@ Your book is saved in `~/.samebook` on your own computer. It never leaves unless
 
 | What you see | What to do |
 |---|---|
-| `command not found: samebook` | Close the Terminal and open it again. If that doesn't help, install Bun and Samebook again. |
-| Your AI ignores your rules | Run `samebook check`. If something has a cross, run `samebook connect all` and restart that AI tool. |
+| `command not found: samebook` | Close the Terminal and open it again. If that doesn't help, run the install command again. |
+| Your AI ignores your rules | Run `samebook check`. If something has a yellow `!`, let it fix that, then restart the AI tool. |
 | Everything has a tick, but it still ignores them | Tell your AI: "check my Samebook". |
 | You removed a note by accident | Run `samebook undo`. For an older one, run `samebook restore` and pick it. |
-| You lost a lot of notes | Run `samebook backups` to see the dates, then `samebook backups restore <date>`. |
+| You lost a lot of notes | Run `samebook restore` and pick a day. |
 
 Still stuck? [Open an issue](https://github.com/grtsnx/samebook/issues) and tell me what happened. You can paste what `samebook check` says, but check it for anything private first.
 
@@ -357,7 +488,7 @@ bun run ui:build # rebuild the browser page after changing ui/
 
 AI tools reach the book in two ways:
 
-- **Hooks.** The AI tool runs `samebook hook <app>` when a chat starts, and on every message if it can. The command prints the chapters the task needs. If anything goes wrong, it prints nothing, so it never blocks a chat.
+- **Hooks.** The AI tool runs `samebook hook <app>` when a chat starts, on every message if it can, and before a tool that changes something. The command prints the chapters the task needs. If the rules are far back in the chat, it holds that one step until they've been read. If anything goes wrong, it prints nothing, so it never blocks a chat.
 - **An [MCP](https://modelcontextprotocol.io) server.** MCP is a standard way to give an AI new tools. `samebook serve` gives it four:
 
 | Tool | What it does |
@@ -372,16 +503,20 @@ Keep anything the AI reads short. It's sent in every chat, so each word costs pe
 | File | What's in it |
 |---|---|
 | `src/store.ts` | The book itself: chapters, notes, deciding what to open, clashes, history, merging |
-| `src/hooks.ts` | What the hooks hand to the AI, and remembering what it already sent |
+| `src/hooks.ts` | What the hooks hand to the AI, and remembering what it already sent, and when to send it again |
 | `src/server.ts` | The MCP server |
 | `src/guides.ts` | Guides: connecting them and getting new versions |
 | `src/connect.ts` | Connecting to Claude Code, Codex, Cursor and Gemini |
+| `src/skills.ts` | The Agent skills chapter: finding what's installed |
 | `src/starter.ts` | The ready-made chapters |
-| `src/sync.ts` | Sharing through git |
+| `src/backup.ts` | Backups: saving them, finding them and putting them back |
+| `src/share.ts` | Sharing chapters, and copying what someone shared |
+| `src/sync.ts` | Keeping computers in step through git |
 | `src/importer.ts` | Reading existing rule files |
 | `src/ui.ts` | The small local server behind the browser page |
+| `install.sh` | The installer, which asks before it adds Bun |
 | `ui/` | The browser page: React, Tailwind and [coss ui](https://coss.com/ui) (Base UI components, added with the shadcn CLI). Built into `ui/dist`, which is committed |
-| `src/cli/` | The terminal: colours, layouts and the step-by-step questions |
+| `src/cli/` | The terminal: colours, layouts, the full-window prompt, and asking an AI to sort what you type |
 | `src/types.ts` | Shared types |
 | `bin/samebook.ts` | The `samebook` command |
 

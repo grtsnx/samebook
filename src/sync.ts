@@ -1,12 +1,10 @@
 // Share your book between computers (or with a team) through a private git repo.
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { git as runGit, gitError, isPublicOnGitHub } from './git.ts';
 import { samebookHome, type Store } from './store.ts';
 
-const run = promisify(execFile);
 const FILE = 'book.json';
 export const syncDir = (): string => join(samebookHome(), 'sync');
 export const isSyncSetUp = (): boolean => existsSync(join(syncDir(), '.git'));
@@ -16,22 +14,19 @@ export interface SyncResult {
   pushed: boolean;
 }
 
-const git = async (args: string[], cwd: string = syncDir()): Promise<string> => {
-  const r = await run('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60_000 });
-  return r.stdout.trim();
-};
+const git = (args: string[], cwd: string = syncDir()): Promise<string> => runGit(args, cwd);
 const gitOk = (args: string[]): Promise<boolean> => git(args).then(() => true, () => false);
 
 export async function setupSync(url: string): Promise<void> {
   if (isSyncSetUp()) {
     throw new Error(`sync is already set up (${await git(['remote', 'get-url', 'origin'])}). Run "samebook sync off" first.`);
   }
+  if (await isPublicOnGitHub(url)) throw new Error('that repo is public, so anyone could read your book. Make it private on GitHub first');
   try {
     await git(['clone', '-q', url, syncDir()], samebookHome());
   } catch (e) {
     rmSync(syncDir(), { recursive: true, force: true });
-    const detail = (e as { stderr?: string }).stderr?.trim() || (e instanceof Error ? e.message : String(e));
-    throw new Error(`could not reach that repo: ${detail}`);
+    throw new Error(`could not reach that repo: ${gitError(e)}`);
   }
 }
 
