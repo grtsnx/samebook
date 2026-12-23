@@ -2,6 +2,7 @@
 // Plain words go to the AI tool they already have. Without one, everything starts with "/".
 import { emitKeypressEvents, type Key } from 'node:readline';
 import { PassThrough } from 'node:stream';
+import { goBlack, PLAIN } from './black.ts';
 import { withSnow } from './snow.ts';
 import { c, dim, fit } from './style.ts';
 
@@ -81,9 +82,10 @@ export function takeOver(): () => void {
   const leave = (): void => {
     if (!inside) return;
     inside = false;
-    process.stdout.write(`${WHEEL_OFF}\x1b[?25h\x1b[?1049l`);
+    process.stdout.write(`${WHEEL_OFF}${PLAIN}\x1b[?25h\x1b[?1049l`);
   };
   process.stdout.write('\x1b[?1049h');
+  goBlack();
   clearScreen();
   process.once('exit', leave);
   for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.once(signal, () => process.exit(1));
@@ -91,7 +93,7 @@ export function takeOver(): () => void {
 }
 
 /** Clears by erasing. The usual "clear" code makes some terminals push an empty page into their history. */
-export const clearScreen = (): void => { process.stdout.write('\x1b[H\x1b[0J'); };
+export const clearScreen = (): void => { process.stdout.write('\x1b[0m\x1b[H\x1b[0J'); };
 
 /** The most rows the prompt can need: two rules, the line, the open menu and the hint. */
 const PROMPT_ROWS = 3 + MENU_ROWS;
@@ -115,6 +117,8 @@ export function ask(opts: {
   const line = new Line();
   const body = opts.body?.split('\n');
   let picked = 0, back = history.length, needsSlash = false, scrolled = 0, tick = 0, lastKey = Date.now();
+  /** Where the prompt was last drawn, for when the window changes size. */
+  let drawn = { top: Infinity, columns: process.stdout.columns || 80 };
   // Keys reach us through here, with the mouse taken out.
   const keys = new PassThrough();
 
@@ -160,10 +164,14 @@ export function ask(opts: {
       const seen = body.slice(scrolled, scrolled + room);
       const above = [...seen, ...Array<string>(room - seen.length).fill('')];
       const all = [...(opts.snow ? withSnow(above, (stdout.columns || 80) - 1, tick) : above), ...bottom];
-      stdout.write(`\x1b[?25l\x1b[H${all.map((l) => `${l}\x1b[K`).join('\r\n')}`);
+      stdout.write(`\x1b[?25l\x1b[0m\x1b[H${all.map((l) => `${l}\x1b[K`).join('\r\n')}`);
     } else {
-      const top = Math.max(1, rows() - PROMPT_ROWS + 1);
-      stdout.write(`\x1b[?25l\x1b[${top};1H\x1b[0J\x1b[${Math.max(1, rows() - bottom.length + 1)};1H${bottom.join('\r\n')}`);
+      const top = Math.max(1, rows() - PROMPT_ROWS + 1), columns = stdout.columns || 80;
+      // The window grew: clear the old prompt, and the new space beside what the command wrote.
+      const wider = columns > drawn.columns ? Array.from({ length: top }, (_, i) => `\x1b[${i + 1};${drawn.columns + 1}H\x1b[K`).join('') : '';
+      const from = Math.min(top, drawn.top);
+      drawn = { top, columns };
+      stdout.write(`\x1b[?25l\x1b[0m${wider}\x1b[${from};1H\x1b[0J\x1b[${Math.max(1, rows() - bottom.length + 1)};1H${bottom.join('\r\n')}`);
     }
   };
 

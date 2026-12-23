@@ -11,6 +11,7 @@ import {
 import { KINDS, LEARNING_PAGE, isKind, errorMessage, type Kind, type NoteChanges, type Page, type Similar } from '../src/types.ts';
 import { VERSION } from '../src/version.ts';
 import { c, cmd, dim, dot, interactive, ok, bad, skip, title, KIND_WORD } from '../src/cli/style.ts';
+import { matchWindow } from '../src/cli/black.ts';
 import { placeGuides } from '../src/guides.ts';
 import { listSkills, SKILLS_PAGE, skillsFor } from '../src/skills.ts';
 import { findReaders, understand } from '../src/cli/understand.ts';
@@ -1022,6 +1023,7 @@ async function main(): Promise<void> {
   await command.run({ args, o, store, kind, chapter: chapterRaw === undefined ? undefined : pageName(chapterRaw) });
 }
 
+matchWindow();
 main().catch((e: unknown) => {
   const msg = errorMessage(e);
   console.error(e instanceof UserError ? `${c.red('✗')} ${msg}` : `${c.red('samebook:')} ${msg}`);

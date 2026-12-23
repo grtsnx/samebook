@@ -8,6 +8,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { openStore, formatOpened } from '../src/store.ts';
 import { jsonIn, readAnswer, type Understood } from '../src/cli/understand.ts';
 import { listGuides, newGuide, placeGuides, removeGuide } from '../src/guides.ts';
+import { onBlack } from '../src/cli/black.ts';
 import { isSnowing, withSnow } from '../src/cli/snow.ts';
 import { listSkills, skillsFor, skillsHint } from '../src/skills.ts';
 import { drawBook, renderChapters, renderCheck, renderNotes } from '../src/cli/render.ts';
@@ -519,6 +520,19 @@ test('snow: only over the Christmas holidays, only on empty space, never over te
     });
   }
   expect(flakes).toBeGreaterThan(100);
+});
+
+test('the version in the code is the one that gets published', async () => {
+  const { VERSION } = await import('../src/version.ts');
+  expect(JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')).version).toBe(VERSION);
+});
+
+test('black: the terminal theme never shows through', () => {
+  expect(onBlack('a\x1b[0mb')).toBe('a\x1b[0;48;5;16;38;5;255mb');
+  expect(onBlack('\x1b[m')).toBe(onBlack('\x1b[0m'));
+  expect(onBlack('\x1b[34mblue\x1b[39m')).toBe('\x1b[38;5;75mblue\x1b[38;5;255m');
+  expect(onBlack('\x1b[49m')).toBe('\x1b[48;5;16m');
+  expect(onBlack('\x1b[1mbold\x1b[22m \x1b[7m \x1b[27m')).toBe('\x1b[1mbold\x1b[22m \x1b[7m \x1b[27m');
 });
 
 test('hooks: each app gets its own output shape, and bad input never breaks a chat', () => {
