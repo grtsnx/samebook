@@ -10,8 +10,8 @@ import {
 } from '../src/store.ts';
 import { KINDS, LEARNING_PAGE, isKind, errorMessage, type Kind, type NoteChanges, type Page, type Similar } from '../src/types.ts';
 import { VERSION } from '../src/version.ts';
-import { c, cmd, dim, dot, interactive, ok, bad, skip, title, KIND_WORD } from '../src/cli/style.ts';
-import { matchWindow } from '../src/cli/black.ts';
+import { c, cmd, dim, dot, interactive, ok, bad, shortPath, skip, title, KIND_WORD } from '../src/cli/style.ts';
+import { insideWindow, matchWindow } from '../src/cli/black.ts';
 import { placeGuides } from '../src/guides.ts';
 import { listSkills, SKILLS_PAGE, skillsFor } from '../src/skills.ts';
 import { findReaders, understand } from '../src/cli/understand.ts';
@@ -77,13 +77,31 @@ async function startSync(store: Store, url: string): Promise<void> {
   print(c.yellow('Keep that repository private: it holds your whole book.'));
 }
 
-/** Opens the browser page, and keeps it running until Ctrl+C. */
-async function openInBrowser(o: Opts, view?: string): Promise<void> {
+/** Commands that open the browser page, and the part of it each one starts on. */
+const PAGE_VIEWS: Record<string, string> = { ui: '', memory: '#map' };
+
+/** The browser page, running in this process. */
+interface BrowserPage { /** opens it in the browser and says where it is */ show(command: string): string; close(): void }
+
+async function startPage(o: Opts, store?: Store): Promise<BrowserPage> {
   const port = o.port === undefined ? undefined : Number(o.port);
   if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port < 65536)) fail(`"${o.port}" is not a port. Use a number like 4317.`);
-  const { startUi } = await import('../src/ui.ts');
-  const { url } = await startUi({ port, view });
-  print(ok(`${view ? 'Your memory map' : 'Your book'} is open at ${c.underline(view ? `${url}#${view}` : url)}`));
+  const { openBrowser, startUi } = await import('../src/ui.ts');
+  const { url, close } = await startUi({ port, store });
+  return {
+    close,
+    show(command) {
+      const address = url + (PAGE_VIEWS[command] ?? '');
+      openBrowser(address);
+      return ok(`${command === 'memory' ? 'Your memory map' : 'Your book'} is open at ${c.underline(address)}`);
+    },
+  };
+}
+
+/** Opens the browser page. In a terminal it opens from Samebook's window, so they can keep typing. Anywhere else it runs until Ctrl+C. */
+async function openInBrowser({ o, store }: Ctx, command: string): Promise<void> {
+  if (interactive() && !insideWindow()) return home(store, [command, ...(o.port === undefined ? [] : ['--port', o.port])]);
+  print((await startPage(o, store)).show(command));
   print(dim('Press Ctrl+C here to close it.'));
 }
 
@@ -246,8 +264,8 @@ async function shown(args: string[]): Promise<string> {
   return out.trimEnd();
 }
 
-/** Shows the home screen. In a terminal, Samebook takes the whole window until they press Ctrl+C. */
-async function home(store: Store): Promise<void> {
+/** Shows the home screen. In a terminal, Samebook takes the whole window until they press Ctrl+C. `first` is a command to start with. */
+async function home(store: Store, first?: string[]): Promise<void> {
   const screen = async (): Promise<string> =>
     renderHome({ version: VERSION, notes: store.list().filter((n) => n.page !== LEARNING_PAGE), learned: store.learned().length, pages: store.pages(), helpers: await helperStates(), guides: placeGuides(store), skills: listSkills().length, prefix: interactive() ? '/' : 'samebook ' });
   if (!interactive()) {
@@ -271,9 +289,19 @@ async function home(store: Store): Promise<void> {
   const reader = (): string | undefined => (readers ? readers[0]?.label : 'your AI');
   const history: string[] = [];
 
+  // The browser page runs in here, so the prompt stays usable while it's open. Leaving Samebook closes it.
+  let page: BrowserPage | undefined;
+  const showPage = async (command: string, rest: string[]): Promise<string> => {
+    try {
+      const { values } = parseArgs({ args: rest, options, allowPositionals: true });
+      page ??= await startPage(values, store);
+      return `${page.show(command)}\n ${dim('You can keep using Samebook here. The page closes when you leave.')}`;
+    } catch (e) { return `${c.red('✗')} ${errorMessage(e)}`; }
+  };
+
   const leave = takeOver();
   try {
-    let body: string | undefined = await screen(), atHome = true;
+    let body: string | undefined = first ? `\n ${await showPage(first[0]!, first.slice(1))}` : await screen(), atHome = !first;
     for (;;) {
       const entry = await ask({ commands, history, reader, body, snow: atHome && isSnowing(), example: 'Never use purple gradients' });
       if (!entry) return;
@@ -292,7 +320,9 @@ async function home(store: Store): Promise<void> {
       if (name === 'exit' || name === 'quit') return;
       if (name === 'all') { body = typed + everything; continue; }
       const command = find(name);
-      if (!command || (SHOWS.includes(command.names[0]!) && !['new', 'update'].includes(rest[0] ?? ''))) {
+      const wantsHelp = rest.some((x) => x === '--help' || x === '-h');
+      if (command && command.names[0]! in PAGE_VIEWS && !wantsHelp) { body = `${typed} ${await showPage(command.names[0]!, rest)}`; continue; }
+      if (!command || wantsHelp || (SHOWS.includes(command.names[0]!) && !['new', 'update'].includes(rest[0] ?? ''))) {
         body = typed + await shown(args);
         continue;
       }
@@ -301,7 +331,7 @@ async function home(store: Store): Promise<void> {
       await runCommand(args);
       body = undefined;
     }
-  } finally { leave(); }
+  } finally { page?.close(); leave(); }
 }
 
 const VERB: Record<Kind, string> = { rule: 'rule', like: 'like', avoid: 'avoid', decision: 'decide' };
@@ -482,13 +512,13 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
   },
   {
     names: ['ui', 'browser', 'web'], group: 'Everyday', usage: 'samebook ui [--port 4317]', summary: 'open your book in the browser',
-    run: ({ o }) => openInBrowser(o),
+    run: (ctx) => openInBrowser(ctx, 'ui'),
   },
   {
     names: ['memory', 'map'], group: 'Everyday', usage: 'samebook memory [--port 4317]', summary: 'see everything your AI tools know, as a map',
     details: `Opens a map in your browser. You're in the middle, with your chapters around you and a dot for each note.
 Pull anything around and it springs back. Click a dot to read, edit or forget it.`,
-    run: ({ o }) => openInBrowser(o, 'map'),
+    run: (ctx) => openInBrowser(ctx, 'memory'),
   },
 
   {
@@ -693,7 +723,7 @@ From rule files, you choose what gets saved.`,
       const found = files.flatMap((f) => { try { return readRules(f); } catch (e) { print(skip(`${f}: ${errorMessage(e)}`)); return []; } });
       const saved = new Set(store.list().map((n) => n.text.toLowerCase()));
       let fresh = found.filter((r) => !saved.has(r.text.toLowerCase()));
-      print(dim(`Looked in ${files.map((f) => f.replace(process.env.HOME ?? '', '~')).join(', ')}`));
+      print(dim(`Looked in ${files.map((f) => shortPath(f)).join(', ')}`));
       if (!fresh.length) return print(dim('Nothing new to bring in. (Only bullet points like "- use tabs" are picked up.)'));
       let split = !!o.split;
       if (!o.yes) {
@@ -777,7 +807,7 @@ Bring it back with: samebook restore`,
       const { fromHome, repoUrl } = await import('../src/git.ts');
       if (!existsSync(fromHome(place)) && repoUrl(place) !== fromHome(place) && /^(https?:|ssh:|git@)/.test(repoUrl(place))) return startSync(store, repoUrl(place));
       const file = backupTo(store, place);
-      print(ok(`Saved ${store.list().length} notes`) + dim(`  · ${file.replace(process.env.HOME ?? '', '~')}`));
+      print(ok(`Saved ${store.list().length} notes`) + dim(`  · ${shortPath(file)}`));
     },
   },
   {
@@ -905,7 +935,7 @@ samebook completion zsh        print the script, if you'd rather add it yourself
       if (want === 'install') {
         if (!shell) fail(`I can set up zsh, bash or fish. Your shell is ${process.env.SHELL ?? 'unknown'}.`);
         const r = install(shell!);
-        print(ok(r.added ? `Tab completion is set up for ${shell}` : `Tab completion was already set up for ${shell}`) + dim(`  · ${r.rc.replace(process.env.HOME ?? '', '~')}`));
+        print(ok(r.added ? `Tab completion is set up for ${shell}` : `Tab completion was already set up for ${shell}`) + dim(`  · ${shortPath(r.rc)}`));
         return print(dim(`  Open a new terminal window, then try: samebook <Tab>`));
       }
       if (want) fail(`Pick one of: install, ${SHELLS.join(', ')}`);

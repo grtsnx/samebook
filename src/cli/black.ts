@@ -33,8 +33,23 @@ export function goBlack(): void {
   process.stdout.write('\x1b[0m');
 }
 
+/** Whether this command was started from Samebook's own window. */
+export const insideWindow = (): boolean => !!process.env[FLAG];
+
 /** For a command that may be running inside Samebook's window. */
-export const matchWindow = (): void => { if (process.env[FLAG]) goBlack(); };
+export const matchWindow = (): void => { if (insideWindow()) goBlack(); };
+
+// The window around the text: its title, and the background behind its edges. Terminals that don't know a code skip it.
+const COVERS = ['📕', '📗', '📘', '📙'];
+const OPEN_FOR = 12;
+/** The window's title at this moment: an open book that flips through its covers now and then. */
+export const titleAt = (tick: number): string => `${COVERS[(tick % (OPEN_FOR + COVERS.length)) - OPEN_FOR] ?? '📖'} Samebook`;
+export const setTitle = (title: string): string => `\x1b]0;${title}\x07`;
+
+/** Keeps their title aside, then sets ours, without the folder, and a black background. Their shell puts the folder back. */
+export const OUR_FRAME = `\x1b[22;0t\x1b]7;\x07${setTitle(titleAt(0))}${colorOn ? '\x1b]11;#000000\x07' : ''}`;
+/** Goes back to their theme's background and their title. */
+export const THEIR_FRAME = `${colorOn ? '\x1b]111\x07' : ''}${setTitle('')}\x1b[23;0t`;
 
 /** The code that drops every colour, untouched, for giving the terminal back. */
 export const PLAIN = '\x1b[0;0m';

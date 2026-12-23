@@ -2,7 +2,7 @@
 import type { PlacedGuide } from '../guides.ts';
 import type { Skill } from '../skills.ts';
 import { KINDS, type Kind, type Note, type OpenedBook, type Page } from '../types.ts';
-import { c, cmd, colorOn, dim, dot, fit, KIND_COLOR, KIND_WORD, legend, pad, termWidth, title, width } from './style.ts';
+import { c, cmd, colorOn, dim, dot, fit, KIND_COLOR, KIND_WORD, legend, pad, shortPath, termWidth, title, width } from './style.ts';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
@@ -14,7 +14,7 @@ export function opensText(p: Page): string {
     const words = p.about.replace(/^[^:]*:\s*/, '').split(/,\s*/).slice(0, 4).join(', ');
     bits.push(`opens for ${words}…`);
   } else bits.push('opens when a task mentions it');
-  if (p.folders.length) bits.push(c.yellow(`in ${p.folders.map((f) => f.replace(process.env.HOME ?? '', '~')).join(', ')}`));
+  if (p.folders.length) bits.push(c.yellow(`in ${p.folders.map((f) => shortPath(f)).join(', ')}`));
   if (p.includes.length) bits.push(c.cyan(`also opens ${p.includes.join(', ')}`));
   return bits.join(dim(' · '));
 }

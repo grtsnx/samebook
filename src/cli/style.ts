@@ -1,5 +1,7 @@
 // Colours and symbols for the terminal. Colour turns off by itself when the output isn't
 // a terminal (piped into another program) or when NO_COLOR is set.
+import { homedir } from 'node:os';
+import { sep } from 'node:path';
 import pc from 'picocolors';
 import type { Kind } from '../types.ts';
 
@@ -25,6 +27,9 @@ export const KIND_HINT: Record<Kind, string> = {
 
 /** A coloured dot in a terminal, a short word otherwise. */
 export const dot = (k: Kind): string => (colorOn ? KIND_COLOR[k]('●') : `[${KIND_WORD[k]}]`);
+
+/** A path as people write it: ~ for their home folder. */
+export const shortPath = (path: string, home = homedir()): string => (path === home || path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path);
 
 export const ok = (s: string): string => `${c.green('✓')} ${s}`;
 export const bad = (s: string): string => `${c.red('✗')} ${s}`;

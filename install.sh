@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs Samebook. If Bun is missing, it asks before installing it.
-#   curl -fsSL https://raw.githubusercontent.com/grtsnx/samebook/main/install.sh | sh
+#   curl -fsSL https://grtsnx.com/samebook | sh
 # Add "-s -- --yes" after "sh" to say yes ahead of time.
 set -eu
 

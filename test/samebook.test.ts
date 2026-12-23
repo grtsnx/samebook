@@ -254,7 +254,7 @@ test('cli + sync: two computers share pages and notes through a git repo', async
 
 test('ui: pages and notes work with the token; other sites and hosts refused', async () => {
   const { startUi } = await import('../src/ui.ts');
-  const { server, url, token } = await startUi({ port: 0, open: false, store: openStore(tmp()) });
+  const { server, url, token } = await startUi({ port: 0, store: openStore(tmp()) });
   try {
     expect(await (await fetch(url)).text()).toContain(token);
     expect((await fetch(url + 'api/notes')).status).toBe(403);
@@ -294,13 +294,38 @@ test('ui: pages and notes work with the token; other sites and hosts refused', a
 
 test('ui: finds a free port when the usual one is taken, and says so when yours is', async () => {
   const { startUi } = await import('../src/ui.ts');
-  const first = await startUi({ port: 0, open: false, store: openStore(tmp()) });
+  const first = await startUi({ port: 0, store: openStore(tmp()) });
   const taken = Number(new URL(first.url).port);
-  await expect(startUi({ port: taken, open: false, store: openStore(tmp()) })).rejects.toThrow(`port ${taken}`);
-  const usual = await startUi({ open: false, store: openStore(tmp()) });
-  const next = await startUi({ open: false, store: openStore(tmp()) });
+  await expect(startUi({ port: taken, store: openStore(tmp()) })).rejects.toThrow(`port ${taken}`);
+  const usual = await startUi({ store: openStore(tmp()) });
+  const next = await startUi({ store: openStore(tmp()) });
   expect(new URL(next.url).port).not.toBe(new URL(usual.url).port);
   for (const { server } of [first, usual, next]) server.close();
+});
+
+test('title: the book rests open, flips its covers, then opens again', async () => {
+  const { titleAt } = await import('../src/cli/black.ts');
+  const round = Array.from({ length: 17 }, (_, i) => titleAt(i));
+  expect(round.slice(0, 12).every((t) => t === '📖 Samebook')).toBe(true);
+  expect(round.slice(12)).toEqual(['📕 Samebook', '📗 Samebook', '📘 Samebook', '📙 Samebook', '📖 Samebook']);
+});
+
+test('paths: the home folder is shortened, and nothing else is', async () => {
+  const { shortPath } = await import('../src/cli/style.ts');
+  const home = join(tmpdir(), 'ada');
+  expect(shortPath(join(home, 'code'), home)).toBe(join('~', 'code'));
+  expect(shortPath(home, home)).toBe('~');
+  expect(shortPath(`${home}m`, home)).toBe(`${home}m`);
+});
+
+test('ui: closing stops the page at once, even with a browser still connected', async () => {
+  const { startUi } = await import('../src/ui.ts');
+  const { server, url, close } = await startUi({ port: 0, store: openStore(tmp()) });
+  await (await fetch(url)).text();
+  const stopped = new Promise((done) => server.once('close', done));
+  close();
+  await stopped;
+  await expect(fetch(url)).rejects.toThrow();
 });
 
 test('learning: moving something out by editing it drops the suggestion, and Undo brings it back', () => {

@@ -2,7 +2,7 @@
 // Plain words go to the AI tool they already have. Without one, everything starts with "/".
 import { emitKeypressEvents, type Key } from 'node:readline';
 import { PassThrough } from 'node:stream';
-import { goBlack, PLAIN } from './black.ts';
+import { goBlack, OUR_FRAME, PLAIN, setTitle, THEIR_FRAME, titleAt } from './black.ts';
 import { withSnow } from './snow.ts';
 import { c, dim, fit } from './style.ts';
 
@@ -73,8 +73,9 @@ const WHEEL_ON = '\x1b[?1000h\x1b[?1006h';
 const WHEEL_OFF = '\x1b[?1006l\x1b[?1000l';
 const MOUSE = /\x1b\[<(\d+);\d+;\d+[Mm]/g;
 const SNOW_EVERY = 160;
+const TITLE_EVERY = 200;
 /** An open window nobody is using shouldn't keep the computer busy. */
-const SNOW_FOR = 3 * 60_000;
+const MOVE_FOR = 3 * 60_000;
 
 /** Samebook gets the whole window. The person's own terminal is kept underneath, and comes back when they leave. */
 export function takeOver(): () => void {
@@ -82,9 +83,9 @@ export function takeOver(): () => void {
   const leave = (): void => {
     if (!inside) return;
     inside = false;
-    process.stdout.write(`${WHEEL_OFF}${PLAIN}\x1b[?25h\x1b[?1049l`);
+    process.stdout.write(`${WHEEL_OFF}${PLAIN}\x1b[?25h\x1b[?1049l${THEIR_FRAME}`);
   };
-  process.stdout.write('\x1b[?1049h');
+  process.stdout.write(`\x1b[?1049h${OUR_FRAME}`);
   goBlack();
   clearScreen();
   process.once('exit', leave);
@@ -178,12 +179,13 @@ export function ask(opts: {
   return new Promise((done) => {
     const finish = (result: Entry | 'home' | undefined): void => {
       clearInterval(snowing);
+      clearInterval(flipping);
       stdin.off('data', input);
       stdout.off('resize', paint);
       stdin.setRawMode(false);
       stdin.pause();
       if (typeof result === 'object' && history.at(-1) !== line.text) history.push(line.text);
-      stdout.write(`${WHEEL_OFF}\x1b[?25h`);
+      stdout.write(`${WHEEL_OFF}\x1b[?25h${setTitle(titleAt(0))}`);
       done(result);
     };
     const key = (text: string | undefined, k: Key): void => {
@@ -237,10 +239,17 @@ export function ask(opts: {
       if (typed) keys.write(typed);
     };
     const snowing = opts.snow ? setInterval(() => {
-      if (Date.now() - lastKey > SNOW_FOR) return;
+      if (Date.now() - lastKey > MOVE_FOR) return;
       tick++;
       paint();
     }, SNOW_EVERY) : undefined;
+    let page = 0;
+    const flipping = setInterval(() => {
+      const before = titleAt(page);
+      // Once nobody is using it, the book comes to rest open.
+      page = Date.now() - lastKey > MOVE_FOR ? 0 : page + 1;
+      if (titleAt(page) !== before) stdout.write(setTitle(titleAt(page)));
+    }, TITLE_EVERY);
     emitKeypressEvents(keys);
     stdin.setRawMode(true);
     stdin.resume();

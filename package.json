@@ -1,6 +1,6 @@
 {
   "name": "samebook",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "One shared book of your likes, rules and design decisions, with pages, for all your AI helpers.",
   "type": "module",
   "bin": {

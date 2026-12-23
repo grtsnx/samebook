@@ -1,8 +1,8 @@
 // Lets people type normally. The AI tool they already have works out which rule, kind and chapter they mean.
 import { spawn } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import type { PlacedGuide } from '../guides.ts';
 import { errorMessage, isKind, KINDS, type Kind, type Page } from '../types.ts';
 
@@ -26,9 +26,7 @@ const LOOKUPS = ['list', 'find', 'open', 'chapters', 'guides', 'skills', 'learni
 /** The ones that take no words. */
 const WORDLESS = ['chapters', 'guides', 'learning', 'check', 'memory', 'ui'];
 
-const onPath = (name: string): boolean => (process.env.PATH ?? '').split(delimiter).some((dir) => {
-  try { accessSync(join(dir, name), constants.X_OK); return !!dir; } catch { return false; }
-});
+const onPath = (name: string): boolean => Bun.which(name) !== null;
 
 /** Runs a program with `input` on stdin, and gives back what it printed. */
 function output(program: string, args: string[], input = '', timeout = TIME_LIMIT): Promise<string> {

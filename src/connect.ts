@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { errorMessage } from './types.ts';
 import { bad, c, dim, ok, skip } from './cli/style.ts';
@@ -49,12 +49,12 @@ function writeJson(file: string, data: Json): void {
   writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
 }
 function has(cmd: string): boolean {
-  try { execFileSync('which', [cmd], { stdio: 'ignore' }); return true; } catch { return false; }
+  return Bun.which(cmd) !== null;
 }
 /** Does a stored command still point at files that exist? */
 function pathsOk(command: unknown, args: unknown): boolean {
   const parts = [command, ...(Array.isArray(args) ? args : [])].filter((x): x is string => typeof x === 'string');
-  return parts.filter((x) => x.startsWith('/')).every((x) => existsSync(x));
+  return parts.filter((x) => isAbsolute(x)).every((x) => existsSync(x));
 }
 
 // ---- reminder block ---------------------------------------------------------------
@@ -174,7 +174,7 @@ const claudeNudge = join(home, '.claude', 'CLAUDE.md');
 // Every tool that changes something. Reading and searching are never held.
 const CLAUDE_EVENTS: Events = { SessionStart: '', UserPromptSubmit: '', SubagentStart: '', PreToolUse: '^(Edit|Write|NotebookEdit|Bash|PowerShell|Agent|Task|mcp__.*)$' };
 const CODEX_EVENTS: Events = { SessionStart: '', UserPromptSubmit: '', SubagentStart: '', PreToolUse: '^(apply_patch|Bash|mcp__.*)$' };
-const claudeMcp = (args: string[]): void => { execFileSync('claude', ['mcp', ...args], { stdio: 'ignore' }); };
+const claudeMcp = (args: string[]): void => { execFileSync(Bun.which('claude') ?? 'claude', ['mcp', ...args], { stdio: 'ignore' }); };
 const claude: Tool = {
   name: 'claude', hooksWhere: '~/.claude/settings.json', nudgeFile: claudeNudge,
   found: () => has('claude'),

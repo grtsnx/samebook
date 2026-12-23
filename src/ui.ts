@@ -30,12 +30,20 @@ function asset(pathname: string): { body: Buffer; type: string } | undefined {
   return type ? { body: readFileSync(file), type } : undefined;
 }
 
-export interface UiOptions { /** left out, it's 4317, or any free one when that's taken */ port?: number; open?: boolean; store?: Store; /** the part of the page to start on, like "map" */ view?: string }
-export interface UiHandle { server: Server; url: string; token: string }
+export interface UiOptions { /** left out, it's 4317, or any free one when that's taken */ port?: number; store?: Store }
+export interface UiHandle { server: Server; url: string; token: string; /** stops the page, even with a browser still on it */ close(): void }
 
 const USUAL_PORT = 4317;
 
-export function startUi({ port, open = true, store = openStore(), view }: UiOptions = {}): Promise<UiHandle> {
+/** Opens an address in the person's own browser. */
+export function openBrowser(address: string): void {
+  const [program, ...args] = process.platform === 'darwin' ? ['open']
+    : process.platform === 'win32' ? ['rundll32', 'url.dll,FileProtocolHandler'] : ['xdg-open'];
+  // Without a browser to open, the address is still on screen.
+  execFile(program!, [...args, address], () => {});
+}
+
+export function startUi({ port, store = openStore() }: UiOptions = {}): Promise<UiHandle> {
   const token = randomBytes(24).toString('hex');
 
   const server = createServer(async (req, res) => {
@@ -104,9 +112,7 @@ export function startUi({ port, open = true, store = openStore(), view }: UiOpti
     });
     server.once('listening', () => {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-      const page = view ? `${url}#${view}` : url;
-      if (open) execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [page], () => {});
-      resolve({ server, url, token });
+      resolve({ server, url, token, close: () => { server.close(); server.closeAllConnections(); } });
     });
     server.listen(port ?? USUAL_PORT, '127.0.0.1');
   });

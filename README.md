@@ -43,7 +43,7 @@ flowchart LR
 2. Paste this and press Enter:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/grtsnx/samebook/main/install.sh | sh
+   curl -fsSL https://grtsnx.com/samebook | sh
    ```
 
 3. Restart any AI tool you had open.
@@ -115,6 +115,8 @@ samebook memory
 ```
 
 This opens the map you saw at the top, in your browser. Inside Samebook, type `/memory`.
+
+You can keep typing in Samebook while the map is open. It closes when you leave.
 
 - **You're in the middle,** with your chapters around you.
 - **Each dot is a note.** Point at one to read it. Click it to edit or forget it.
@@ -303,7 +305,7 @@ To change or remove a note, run `samebook edit` or `samebook rm` and pick it fro
 
 ### Prefer a page to click around in?
 
-Run `samebook ui`. It opens your book in the browser.
+Run `samebook ui`. It opens your book in the browser, and you can keep using Samebook in the terminal.
 
 <img src="docs/chapter.png" alt="The Design chapter in the browser, with its rules, likes and things to avoid" width="820">
 
