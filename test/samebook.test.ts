@@ -553,6 +553,26 @@ test("hooks: Claude Code's own records in the chat file don't make the rules old
   } finally { process.env.SAMEBOOK_HOME = prev; }
 });
 
+test("hooks: 40 MB of pictures doesn't make the rules old, and words after them still count", async () => {
+  const { contextFor, OLD_AT } = await import('../src/hooks.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const s = openStore(), chat = join(tmp(), 'chat.jsonl');
+    s.add({ kind: 'avoid', text: 'No purple gradients' });
+    const add = (content: string): void => appendFileSync(chat, JSON.stringify({ type: 'user', message: { content } }) + '\n');
+    const say = (event: string): string =>
+      contextFor(s, { hook_event_name: event, session_id: 'pictures', cwd: '/tmp', transcript_path: chat, tool_name: 'Edit', tool_input: { file_path: '/a' } }, 'claude');
+    add('hello');
+    say('SessionStart');
+    for (let i = 0; i < 20; i++) add('iVBORw0K'.repeat(250_000));
+    expect(say('PreToolUse')).toBe('');
+    add('some words '.repeat(OLD_AT.act / 10));
+    expect(say('PreToolUse')).toContain('No purple gradients');
+    expect(say('PreToolUse')).toBe('');
+  } finally { process.env.SAMEBOOK_HOME = prev; }
+});
+
 test('hooks: reading is never held, only changes', async () => {
   const { onlyLooks } = await import('../src/hooks.ts');
   for (const command of ['ls -la', 'cat a.ts | head -5', "sed -n 1,40p src/a.ts; wc -l b", 'cd /x && git status -s', 'git diff --stat | tail -1', 'grep -rn "x" . 2>/dev/null', 'rg foo 2>&1 | sort | uniq -c']) {

@@ -133,63 +133,65 @@ const actionWords = (toolInput: unknown): string =>
 
 /** A picture in the chat file: a very long run of letters that means little reading for the AI. */
 const PICTURE = /[A-Za-z0-9+/=]{2000,}/g;
-const MOST_TO_READ = 30_000_000;
+const PIECE = 8_000_000;
+const NEW_LINE = 10;
 /**
+ * The chat file from `from` on, in pieces of whole lines, so a chat of any size can be read without filling up memory.
+ * The last piece is whatever follows the last line break: often empty, sometimes a line that's still being written.
+ */
+function* piecesOf(file: string, from: number): Generator<Buffer> {
+  const chat = openSync(file, 'r');
+  try {
+    const { size } = fstatSync(chat);
+    let rest = Buffer.alloc(0);
+    for (let at = from; at < size;) {
+      const piece = Buffer.alloc(Math.min(PIECE, size - at));
+      const got = readSync(chat, piece, 0, piece.length, at);
+      if (!got) break;
+      at += got;
+      const text = Buffer.concat([rest, piece.subarray(0, got)]);
+      const end = text.lastIndexOf(NEW_LINE) + 1;
+      if (end) yield text.subarray(0, end);
+      rest = text.subarray(end);
+    }
+    yield rest;
+  } finally { closeSync(chat); }
+}
+
+/**
+ * Whether more than `limit` bytes of words were added to the chat since `from`.
  * Claude Code also keeps its own records in the chat file, like lists of tools. After it shortens a chat they're
  * bigger than the chat itself, so only what was said or done is counted.
  */
-function saidIn(chat: string, app: HookApp | undefined): string {
-  const said = app === 'claude' ? chat.split('\n').filter((line) => /"type":"(?:user|assistant)"/.test(line)) : [];
-  return said.length ? said.join('\n') : chat;
-}
-/** Whether more than `limit` bytes of words were added to the chat since `from`. */
 function grewPast(limit: number, from: number, size: number, file: string | null | undefined, app: HookApp | undefined): boolean {
-  const added = size - from;
-  if (added <= limit) return false;
-  if (!file || !existsSync(file) || added > MOST_TO_READ) return true;
-  const chat = openSync(file, 'r');
-  try {
-    const buffer = Buffer.alloc(added);
-    const read = readSync(chat, buffer, 0, added, from);
-    return saidIn(buffer.toString('latin1', 0, read), app).replace(PICTURE, '').length > limit;
-  } finally { closeSync(chat); }
+  if (size - from <= limit) return false;
+  if (!file || !existsSync(file)) return true;
+  const words = (text: string): number => text.replace(PICTURE, '').length;
+  let all = 0, said = 0;
+  for (const piece of piecesOf(file, from)) {
+    const text = piece.toString('latin1');
+    all += words(text);
+    if (app === 'claude') said += words(text.split('\n').filter((line) => /"type":"(?:user|assistant)"/.test(line)).join('\n'));
+    if ((app === 'claude' ? said : all) > limit) return true;
+  }
+  return !said && all > limit;
 }
 
 /** Whether this line of the chat file is a step that opened the guide. Its file name shows up in that step. */
 const opens = (line: string, guide: PlacedGuide): boolean => /"(?:tool_use|function_call|tool_call)"/.test(line)
   && (line.includes(guide.file) || (line.includes('samebook_recall') && line.includes(`"${guide.name}"`)));
 
-const PIECE = 8_000_000;
-const NEW_LINE = 10;
-/**
- * Notes which guides the AI has opened in this chat. A long chat's file can pass 80 MB, so it's read in pieces,
- * and only the part added since the last look.
- */
+/** Notes which guides the AI has opened in this chat, looking only at what was added since the last look. */
 function noteGuidesRead(seen: Seen, guides: PlacedGuide[], file: string | null | undefined): void {
   if (!file || !existsSync(file)) return;
-  const note = (text: string): void => {
-    const lines = text.split('\n');
+  let at = seen.readTo !== undefined && seen.readTo <= statSync(file).size ? seen.readTo : 0;
+  for (const piece of piecesOf(file, at)) {
+    const lines = piece.toString('utf8').split('\n');
     for (const g of guides) if (!seen.read?.includes(g.name) && lines.some((line) => opens(line, g))) seen.read = [...(seen.read ?? []), g.name];
-  };
-  const chat = openSync(file, 'r');
-  try {
-    const { size } = fstatSync(chat);
-    let at = seen.readTo !== undefined && seen.readTo <= size ? seen.readTo : 0;
-    let rest = Buffer.alloc(0);
-    while (at + rest.length < size) {
-      const piece = Buffer.alloc(Math.min(PIECE, size - at - rest.length));
-      const got = readSync(chat, piece, 0, piece.length, at + rest.length);
-      if (!got) break;
-      const text = Buffer.concat([rest, piece.subarray(0, got)]);
-      const end = text.lastIndexOf(NEW_LINE) + 1;
-      note(text.toString('utf8', 0, end));
-      at += end;
-      rest = text.subarray(end);
-    }
-    // The last line may still be being written, so it's looked at now and again next time.
-    note(rest.toString('utf8'));
-    seen.readTo = at;
-  } finally { closeSync(chat); }
+    // A line that's still being written is looked at again next time.
+    if (piece.at(-1) === NEW_LINE) at += piece.length;
+  }
+  seen.readTo = at;
 }
 
 const LOOKS = new Set(['cat', 'cd', 'cut', 'diff', 'du', 'echo', 'file', 'grep', 'head', 'jq', 'ls', 'nl', 'pwd', 'rg', 'sort', 'stat', 'tail', 'tree', 'uniq', 'wc', 'which']);
