@@ -4,7 +4,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { readFileSync } from 'node:fs';
 import { openStore, formatCompact, formatSimilar, formatHistory, formatPages, guessPage, DEFAULT_PAGE } from './store.ts';
+import { formatGuides, listGuides } from './guides.ts';
 import { sync, syncSoon, isSyncSetUp } from './sync.ts';
 import { KINDS, OPENS, errorMessage } from './types.ts';
 import { VERSION } from './version.ts';
@@ -26,12 +28,18 @@ export async function serve(): Promise<void> {
     inputSchema: {
       folder: z.string().optional(),
       topic: z.string().optional().describe('a few words about the task'),
-      pages: z.array(z.string()).optional().describe('chapter names to open'),
+      pages: z.array(z.string()).optional().describe('chapter or guide names to open'),
     },
     annotations: { readOnlyHint: true },
   }, async ({ folder, topic, pages }) => {
     try {
-      const out = formatCompact(store.open({ folder, topic, pages }), { ids: true });
+      const guides = listGuides();
+      const asked = guides.filter((g) => pages?.includes(g.name));
+      const out = [
+        formatGuides(guides.filter((g) => !asked.includes(g))),
+        formatCompact(store.open({ folder, topic, pages }), { ids: true }),
+        ...asked.map((g) => `[Guide: ${g.title} v${g.version}]\n${readFileSync(g.path, 'utf8')}`),
+      ].filter(Boolean).join('\n');
       return text(out || 'Nothing saved yet.');
     } catch (e) { return fail(e); }
   });

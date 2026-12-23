@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { knownGuides } from '../guides.ts';
 import { listBackups, samebookHome, type Store } from '../store.ts';
 import { KINDS } from '../types.ts';
 
@@ -50,7 +51,7 @@ export function complete(words: string[], commands: CompletableCommand[], store:
     if (!positional.length) out = Object.entries(CHAPTER_SUBS).map(([s, d]) => `${s}:${d}`);
     else if (positional.length === 1 && positional[0] !== 'add') out = chapters();
     else if (positional.length === 2 && (positional[0] === 'include' || positional[0] === 'exclude')) out = chapters();
-  } else if (main === 'connect' || main === 'disconnect') out = positional.length ? [] : HELPERS.map((h) => `${h}:`);
+  } else if (main === 'connect' || main === 'disconnect') out = positional.length ? [] : [...HELPERS, ...knownGuides()].map((h) => `${h}:`);
   else if (main === 'help') out = positional.length ? [] : commands.filter((x) => x.group !== 'Hidden').map((x) => `${x.names[0]}:`);
   else if (main === 'sync') out = positional.length ? [] : ['setup:share through a private git repo', 'off:stop sharing'];
   else if (main === 'backups') {

@@ -9,6 +9,7 @@
 //     unless they changed since.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { formatGuides, listGuides, updateGuidesInBackground } from './guides.ts';
 import { formatCompact, openStore, samebookHome, type Store } from './store.ts';
 import type { OpenedBook } from './types.ts';
 
@@ -36,7 +37,10 @@ function momentOf(event: string | undefined): Moment {
 }
 
 // ---- remembering what this chat has already seen -------------------------------
-interface Seen { pages: Record<string, string> } // page name -> newest change it had when shown
+interface Seen {
+  pages: Record<string, string>; // page name -> newest change it had when shown
+  guides?: Record<string, string>; // guide name -> version shown
+}
 
 const sessionsDir = (): string => join(samebookHome(), 'sessions');
 const sessionFile = (id: string): string => join(sessionsDir(), `${id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80)}.json`);
@@ -74,6 +78,8 @@ function pageVersion(store: Store, name: string, pageUpdated: string): string {
 const HEADER = "The user's saved rules (Samebook). Follow them:";
 const MORE_HEADER = 'More of the user\'s saved rules (Samebook) for this message:';
 
+const joinLines = (...parts: string[]): string => parts.filter(Boolean).join('\n');
+
 function cap(text: string): string {
   return text.length <= MAX_CHARS ? text
     : text.slice(0, MAX_CHARS) + '\n... (more saved: call the samebook_recall tool to see everything)';
@@ -91,7 +97,7 @@ export function contextFor(store: Store, input: HookInput): string {
   // any change anywhere in it is passed on with the next message.
   const whole = store.open({ pages: store.pages().map((p) => p.name) });
   if (formatCompact(whole).length <= SMALL_BOOK_CHARS) book = whole;
-  const seen = moment === 'start' ? { pages: {} } : readSeen(session);
+  const seen: Seen = moment === 'start' ? { pages: {} } : readSeen(session);
 
   const fresh: OpenedBook['pages'] = [];
   for (const entry of book.pages) {
@@ -100,15 +106,19 @@ export function contextFor(store: Store, input: HookInput): string {
     seen.pages[entry.page.name] = v;
     if (entry.notes.length) fresh.push(entry);
   }
+  const newGuides = listGuides().filter((g) => seen.guides?.[g.name] !== g.version);
+  for (const g of newGuides) seen.guides = { ...seen.guides, [g.name]: g.version };
+  const guides = formatGuides(newGuides);
   writeSeen(session, seen);
 
   if (moment === 'start') {
     const total = store.list().length;
-    if (!total) return "The user's Samebook (saved likes and rules) is empty so far. Save lasting preferences they state with samebook_remember.";
-    return cap(`${HEADER}\n${formatCompact({ pages: fresh, closed: book.closed })}`);
+    const rules = total ? cap(`${HEADER}\n${formatCompact({ pages: fresh, closed: book.closed })}`)
+      : "The user's Samebook (saved likes and rules) is empty so far. Save lasting preferences they state with samebook_remember.";
+    return joinLines(guides, rules);
   }
-  if (!fresh.length) return '';
-  return cap(`${MORE_HEADER}\n${formatCompact({ pages: fresh, closed: [] }, { closed: false })}`);
+  const more = fresh.length ? cap(`${MORE_HEADER}\n${formatCompact({ pages: fresh, closed: [] }, { closed: false })}`) : '';
+  return joinLines(guides, more);
 }
 
 /** Wrap the text the way each app expects. */
@@ -135,6 +145,7 @@ export async function runHook(app: HookApp): Promise<void> {
     const input = (raw.trim() ? JSON.parse(raw) : {}) as HookInput;
     event = input.hook_event_name;
     out = formatFor(app, event, contextFor(openStore(), input));
+    if (momentOf(event) === 'start') updateGuidesInBackground();
   } catch {
     out = formatFor(app, event, '');
   }

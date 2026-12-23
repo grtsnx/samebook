@@ -63,6 +63,30 @@ async function shareChange(store: Store): Promise<void> {
   try { await sync(store); } catch (e) { print(dim(`(not shared yet: ${errorMessage(e)})`)); }
 }
 
+/** Splits what was typed after connect or disconnect into AI helpers and guides. Fails on anything else. */
+async function sortTargets(args: string[]): Promise<{ helpers: string[]; guides: string[] }> {
+  const { TOOLS } = await import('../src/connect.ts');
+  const { isGuideSource, knownGuides } = await import('../src/guides.ts');
+  const helperNames = [...Object.keys(TOOLS), 'all'];
+  const helpers = args.filter((a) => helperNames.includes(a));
+  const guides = args.filter((a) => !helperNames.includes(a));
+  const unknown = guides.find((g) => !isGuideSource(g));
+  if (unknown !== undefined) {
+    const near = closest(unknown, [...helperNames, ...knownGuides()]);
+    fail(`I don't know "${unknown}".${near ? ` Did you mean ${cmd(near)}?` : ''} Use an AI helper (${Object.keys(TOOLS).join(', ')}), or a guide like ${cmd('taste')} or ${cmd('github-user/repo')}.`);
+  }
+  return { helpers, guides };
+}
+
+/** Get the newest version of every installed guide, and say what changed. */
+async function refreshGuides(): Promise<void> {
+  const { updateGuides } = await import('../src/guides.ts');
+  for (const u of await updateGuides()) {
+    if (u.error) { print(bad(`${u.name} stays on v${u.from}: ${u.error}`)); process.exitCode = 1; }
+    else print(ok(u.from === u.to ? `${u.name} v${u.to} is the newest` : `${u.name} v${u.from} → v${u.to}`));
+  }
+}
+
 /** The chapter pinned to the current folder, made (and pinned) if there isn't one. */
 function herePage(store: Store): Page {
   const cwd = process.cwd();
@@ -375,18 +399,39 @@ samebook chapter rm <name> [--move-to general]   its notes move to General`,
 
   // ---- setup and care ----
   {
-    names: ['connect'], group: 'Setup and care', usage: 'samebook connect [claude|codex|cursor|gemini|all]',
-    summary: 'plug Samebook into your AI helpers',
+    names: ['connect'], group: 'Setup and care', usage: 'samebook connect [all | <ai-helper> | <guide>]',
+    summary: 'plug in your AI helpers, or add a guide',
+    details: `samebook connect all              every AI helper on this computer
+samebook connect codex            just one: claude, codex, cursor or gemini
+samebook connect taste            a guide for designing clean UI
+samebook connect ada/my-guide     any guide on GitHub
+
+Helpers follow what a guide says and get its new versions by themselves, so only connect ones you trust.`,
     async run({ args }) {
+      const { helpers, guides } = await sortTargets(args);
+      const { connectGuide } = await import('../src/guides.ts');
+      for (const source of guides) {
+        const g = await connectGuide(source);
+        print(ok(`Connected ${g.title} v${g.version}`) + dim(`  · for ${g.about}`));
+        print(dim('  Your AI helpers get it in every new chat, and new versions arrive by themselves.'));
+      }
+      if (guides.length && !helpers.length) return;
       print(title('Plugging Samebook into your AI helpers'));
-      (await import('../src/connect.ts')).run('connect', args);
+      (await import('../src/connect.ts')).run('connect', helpers);
       print('\n' + dim('Restart any AI helper that is already open so it picks up Samebook.'));
     },
   },
   {
-    names: ['disconnect'], group: 'Setup and care', usage: 'samebook disconnect [claude|codex|cursor|gemini|all]',
-    summary: 'unplug it (your book stays)',
-    async run({ args }) { print(title('Unplugging Samebook')); (await import('../src/connect.ts')).run('disconnect', args); },
+    names: ['disconnect'], group: 'Setup and care', usage: 'samebook disconnect [all | <ai-helper> | <guide>]',
+    summary: 'unplug a helper or remove a guide (your book stays)',
+    async run({ args }) {
+      const { helpers, guides } = await sortTargets(args);
+      const { removeGuide } = await import('../src/guides.ts');
+      for (const name of guides) { removeGuide(name); print(ok(`Removed ${name}`)); }
+      if (guides.length && !helpers.length) return;
+      print(title('Unplugging Samebook'));
+      (await import('../src/connect.ts')).run('disconnect', helpers);
+    },
   },
   {
     names: ['doctor', 'check', 'status'], group: 'Setup and care', usage: 'samebook doctor', summary: 'check that everything works',
@@ -432,6 +477,17 @@ samebook chapter rm <name> [--move-to general]   its notes move to General`,
       for (const r of fresh) store.add({ ...r, page: (split && pageName(r.heading)) || chapter || DEFAULT_PAGE, source: 'import' });
       print(ok(`Saved ${fresh.length} notes.`) + dim(' Fix any with: samebook edit'));
       await shareChange(store);
+    },
+  },
+  {
+    names: ['guides', 'guide'], group: 'Setup and care', usage: 'samebook guides [update]', summary: 'your guides and their versions',
+    async run({ args }) {
+      const { listGuides } = await import('../src/guides.ts');
+      if (args[0] === 'update') return refreshGuides();
+      if (args[0]) fail(`Did you mean ${cmd('samebook guides update')}?`);
+      const guides = listGuides();
+      if (!guides.length) return print(dim('No guides yet. Try: ') + cmd('samebook connect taste'));
+      for (const g of guides) print(`  ${c.bold(g.title)} ${dim(`v${g.version}  · for ${g.about}`)}`);
     },
   },
   {
@@ -482,8 +538,9 @@ samebook chapter rm <name> [--move-to general]   its notes move to General`,
     },
   },
   {
-    names: ['update', 'upgrade'], group: 'Setup and care', usage: 'samebook update', summary: 'get the newest Samebook',
-    run() {
+    names: ['update', 'upgrade'], group: 'Setup and care', usage: 'samebook update', summary: 'get the newest Samebook and guides',
+    async run() {
+      await refreshGuides();
       const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
       if (existsSync(join(repo, '.git'))) return print(dim(`You're using a local copy. Update it with: cd ${repo} && git pull && bun install`));
       print(title('Getting the newest Samebook…'));
