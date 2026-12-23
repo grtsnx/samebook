@@ -2,7 +2,7 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { writeWhole } from './backup.ts';
+import { writeJson } from './files.ts';
 import { fromHome, git, gitError, repoUrl } from './git.ts';
 import { looksSecret, pageName, type Store } from './store.ts';
 import { DEFAULT_PAGE, isKind, type Kind, type Note, type Page } from './types.ts';
@@ -19,7 +19,7 @@ export function shareChapters(store: Store, chapters: string[], folder: string):
   if (!pages.length || !notes.length) throw new Error('there are no notes to share there');
   const file = join(folder, `samebook-${pages.map((p) => p.name).join('-').slice(0, 60)}.json`);
   if (existsSync(file)) throw new Error(`${basename(file)} is already there. Move or delete it first`);
-  writeWhole(file, {
+  writeJson(file, {
     format: FORMAT,
     pages: pages.map(({ name, title, about }) => ({ name, title, about })),
     notes: notes.map(({ page, kind, text, why }) => ({ page, kind, text, why })),

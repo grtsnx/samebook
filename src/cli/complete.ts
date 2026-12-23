@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { TIMES } from '../auto-backup.ts';
 import { knownGuides } from '../guides.ts';
 import { listBackups, samebookHome, type Store } from '../store.ts';
 import { KINDS } from '../types.ts';
@@ -56,6 +57,8 @@ export function complete(words: string[], commands: CompletableCommand[], store:
   } else if (main === 'connect' || main === 'disconnect') out = positional.length ? [] : [...HELPERS, ...knownGuides()].map((h) => `${h}:`);
   else if (main === 'help') out = positional.length ? [] : commands.filter((x) => x.group !== 'Hidden').map((x) => `${x.names[0]}:`);
   else if (main === 'sync') out = positional.length ? [] : ['setup:share through a private git repo', 'off:stop sharing'];
+  else if (main === 'backup') out = !positional.length ? ['auto:choose how often it backs up by itself']
+    : positional.length === 1 && positional[0] === 'auto' ? [...Object.entries(TIMES).map(([t, { label }]) => `${t}:${label}`), 'off:only when you ask'] : [];
   else if (main === 'share') out = chapters();
   else if (main === 'completion') out = positional.length ? [] : ['zsh:', 'bash:', 'fish:', 'install:set it up for your shell'];
   return out.filter((x) => x.startsWith(cur));

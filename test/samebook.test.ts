@@ -981,7 +981,7 @@ test('backup and restore: to any folder, onto a new computer, and back in time',
   expect(a.run('backup', usb)).toContain('Saved 2 notes');
   a.run('rule', 'Added later', '-p', 'extra');
   expect(a.run('backup')).toContain('Saved 3 notes'); // remembers the folder, and never writes over a backup
-  const files = readdirSync(usb).sort();
+  const files = readdirSync(usb).filter((f) => f.endsWith('.json')).sort();
   expect(files.length).toBe(2);
   const first = join(usb, files.find((f) => /\d{2}\.json$/.test(f) && !/-2\.json$/.test(f))!);
 

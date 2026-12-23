@@ -80,6 +80,19 @@ async function startSync(store: Store, url: string): Promise<void> {
   print(c.yellow('Keep that repository private: it holds your whole book.'));
 }
 
+/** Sets how often the book is backed up without being asked. Asks, if you didn't say. */
+async function chooseBackupTime(given: string | undefined): Promise<void> {
+  const { TIMES, isTime } = await import('../src/auto-backup.ts');
+  const { readSettings, saveSettings } = await import('../src/backup.ts');
+  const { auto, backupTo } = readSettings();
+  const folder = shortPath(backupTo!);
+  if (!given && !interactive()) return print(isTime(auto) ? `${TIMES[auto].label}, to ${folder}` : 'Only when you ask');
+  const time = given ?? await (await import('../src/cli/prompts.ts')).askHowOften(auto);
+  if (time !== 'off' && !isTime(time)) return fail(`"${time}" isn't a time. Use ${Object.keys(TIMES).join(', ')} or off`);
+  saveSettings({ auto: time, triedAt: undefined, problem: undefined });
+  print(ok(time === 'off' ? `Automatic backups are off. To back up yourself: ${cmd('samebook backup')}` : `${TIMES[time].label}, your book is saved to ${folder}`));
+}
+
 /** The browser page, running in this process. */
 interface BrowserPage { /** opens it in the browser and says where it is */ show(onMap: boolean): string; close(): void }
 
@@ -878,16 +891,23 @@ To change something in a page you didn't make, save it as a note. Your notes alw
     },
   },
   {
-    names: ['backup'], group: 'Keep and share', usage: 'samebook backup [folder | private git repo]',
+    names: ['backup'], group: 'Keep and share', usage: 'samebook backup [folder | private git repo | auto]',
     summary: 'save your whole book wherever you like',
     details: `samebook backup                      asks where, then remembers it
 samebook backup /Volumes/MyUSB       any folder: a USB stick, iCloud Drive, Dropbox…
 samebook backup you/my-samebook      a private GitHub repo, kept up to date from then on
+samebook backup auto                 choose how often it backs up by itself
+samebook backup auto daily           or hourly, weekly, monthly, off
 
+Every backup comes with an IMPORT.md that says how to put it back.
 Bring it back with: samebook restore`,
     async run({ args, store }) {
-      const { backupTo, savedPlace, suggestedPlaces } = await import('../src/backup.ts');
-      let place = args[0] ?? savedPlace();
+      const { backupTo, readSettings, savedPlace, suggestedPlaces } = await import('../src/backup.ts');
+      const choosingTime = args[0] === 'auto';
+      if (choosingTime && savedPlace()) return chooseBackupTime(args[1]);
+      if (choosingTime && (await import('../src/sync.ts')).isSyncSetUp()) return print(ok('Your private repo is already updated after every change.'));
+      if (choosingTime && !interactive()) fail(`Say where your backups go first: ${cmd('samebook backup ~/Documents')}`);
+      let place = choosingTime ? undefined : args[0] ?? savedPlace();
       if (!place) {
         if (!interactive()) fail(`Where to? e.g. ${cmd('samebook backup ~/Documents')}`);
         place = await (await import('../src/cli/prompts.ts')).askBackupPlace(suggestedPlaces());
@@ -895,7 +915,9 @@ Bring it back with: samebook restore`,
       const { fromHome, repoUrl } = await import('../src/git.ts');
       if (!existsSync(fromHome(place)) && repoUrl(place) !== fromHome(place) && /^(https?:|ssh:|git@)/.test(repoUrl(place))) return startSync(store, repoUrl(place));
       const file = backupTo(store, place);
-      print(ok(`Saved ${store.list().length} notes`) + dim(`  · ${shortPath(file)}`));
+      const saved = store.list().length;
+      print(ok(`Saved ${saved} note${saved === 1 ? '' : 's'}`) + dim(`  · ${shortPath(file)}`));
+      if (choosingTime || (interactive() && readSettings().auto === undefined)) await chooseBackupTime(choosingTime ? args[1] : undefined);
     },
   },
   {
@@ -972,6 +994,10 @@ You see every note first and pick the ones you want. It's a copy, so their later
       if (clashes.length) print(clashText(clashes));
       await shareChange(store);
     },
+  },
+  {
+    names: ['auto-backup'], group: 'Hidden', usage: 'samebook auto-backup', summary: 'back up now if one is due (Samebook runs this itself)',
+    async run({ store }) { (await import('../src/auto-backup.ts')).autoBackup(store); },
   },
   {
     names: ['backups'], group: 'Hidden', usage: 'samebook backups', summary: 'the copies Samebook makes each day',
@@ -1073,7 +1099,8 @@ function commandHelp(name: string): string {
 async function doctor(store: Store): Promise<void> {
   const { isSyncSetUp, sync } = await import('../src/sync.ts');
   const { isNewer, latestVersion } = await import('../src/release.ts');
-  const { backupsIn, savedPlace } = await import('../src/backup.ts');
+  const { backupsIn, readSettings } = await import('../src/backup.ts');
+  const { TIMES, isTime } = await import('../src/auto-backup.ts');
   const synced = isSyncSetUp() ? sync(store).then(() => undefined, (e: unknown) => errorMessage(e)) : undefined;
   const [latest, syncError, helpers] = await Promise.all([latestVersion(), synced, helperStates()]);
   const choices = fixes(helpers);
@@ -1084,11 +1111,12 @@ async function doctor(store: Store): Promise<void> {
     : latest ? { good: true, text: `v${VERSION}, the newest` }
     : { good: true, text: `v${VERSION}`, more: "couldn't check for a newer one" };
 
-  const place = savedPlace(), last = place ? backupsIn(place)[0] : undefined;
+  const { backupTo: place, auto, problem } = readSettings(), last = place ? backupsIn(place)[0] : undefined;
   let backup: CheckRow;
   if (syncError) backup = { good: false, text: "Can't reach your repo", more: syncError.split('\n')[0] };
   else if (synced) backup = { good: true, text: 'Safe in your private repo' };
-  else if (last) backup = { good: true, text: `Saved on ${last.label.slice(0, 10)}` };
+  else if (problem) backup = { good: false, text: "Couldn't back up by itself", more: problem };
+  else if (last) backup = { good: true, text: `Saved on ${last.label.slice(0, 10)}`, more: isTime(auto) ? `and ${TIMES[auto].label.toLowerCase()} by itself` : undefined };
   else backup = { good: null, text: 'Only on this computer. To back it up: samebook backup' };
 
   const saved = store.list().filter((n) => n.page !== LEARNING_PAGE), chapters = new Set(saved.map((n) => n.page)).size, notes = saved.length;
@@ -1150,6 +1178,7 @@ async function main(): Promise<void> {
   const store = openStore();
   const chapterRaw = o.page ?? o.chapter;
   await command.run({ args, o, store, kind, chapter: chapterRaw === undefined ? undefined : pageName(chapterRaw) });
+  if (command.names[0] !== 'auto-backup') (await import('../src/auto-backup.ts')).backUpIfDue();
 }
 
 matchWindow();

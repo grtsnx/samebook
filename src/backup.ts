@@ -1,20 +1,35 @@
 // Whole-book backups: one readable JSON file, saved wherever you like.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { writeJson } from './files.ts';
 import { fromHome } from './git.ts';
+import { addFolderGuide } from './import-guide.ts';
 import { backupsDir, openStore, samebookHome, type BookData, type Store } from './store.ts';
 
 const FORMAT = 'samebook-backup';
 const BACKUP_FILE = /^samebook-\d{4}-\d{2}-\d{2}(-\d+)?\.json$/;
 
-// ---- the place you chose last time ---------------------------------------------
-const configFile = (): string => join(samebookHome(), 'config.json');
-
-export function savedPlace(): string | undefined {
-  try { return (JSON.parse(readFileSync(configFile(), 'utf8')) as { backupTo?: string }).backupTo; } catch { return undefined; }
+// ---- what you chose last time --------------------------------------------------
+export interface BackupSettings {
+  /** The folder you chose. */
+  backupTo?: string;
+  /** How often to back up without being asked: hourly, daily, weekly, monthly or off. Missing if you were never asked. */
+  auto?: string;
+  /** When the book was last safe in that folder, and when we last tried. */
+  savedAt?: string;
+  triedAt?: string;
+  /** Why the last try didn't work. */
+  problem?: string;
 }
-const rememberPlace = (folder: string): void => writeFileSync(configFile(), JSON.stringify({ backupTo: folder }, null, 2) + '\n');
+
+const settingsFile = (): string => join(samebookHome(), 'config.json');
+
+export function readSettings(): BackupSettings {
+  try { return JSON.parse(readFileSync(settingsFile(), 'utf8')) as BackupSettings; } catch { return {}; }
+}
+export const saveSettings = (changes: BackupSettings): void => writeJson(settingsFile(), { ...readSettings(), ...changes });
+export const savedPlace = (): string | undefined => readSettings().backupTo;
 
 /** Folders on this computer that are good for backups. */
 export function suggestedPlaces(home: string = homedir()): { label: string; folder: string }[] {
@@ -36,15 +51,6 @@ export function suggestedPlaces(home: string = homedir()): { label: string; fold
 }
 
 // ---- saving ---------------------------------------------------------------------
-/** Writes a file in one go, so a crash can't leave half a backup. Only you can read it. */
-export function writeWhole(file: string, data: unknown): void {
-  const temp = `${file}.part`;
-  try {
-    writeFileSync(temp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-    renameSync(temp, file);
-  } finally { rmSync(temp, { force: true }); }
-}
-
 /** Saves the whole book in a folder, never over an older backup. Returns the file. */
 export function backupTo(store: Store, place: string): string {
   const folder = fromHome(place);
@@ -52,8 +58,10 @@ export function backupTo(store: Store, place: string): string {
   const name = `samebook-${new Date().toISOString().slice(0, 10)}`;
   let file = join(folder, `${name}.json`);
   for (let i = 2; existsSync(file); i++) file = join(folder, `${name}-${i}.json`);
-  writeWhole(file, { format: FORMAT, saved_at: new Date().toISOString(), ...store.dump() });
-  rememberPlace(folder);
+  const now = new Date().toISOString();
+  writeJson(file, { format: FORMAT, saved_at: now, ...store.dump() });
+  addFolderGuide(folder);
+  saveSettings({ backupTo: folder, savedAt: now, problem: undefined });
   return file;
 }
 

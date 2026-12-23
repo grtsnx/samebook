@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { git as runGit, gitError, isPublicOnGitHub } from './git.ts';
+import { addRepoGuide } from './import-guide.ts';
 import { samebookHome, type Store } from './store.ts';
 
 const FILE = 'book.json';
@@ -54,10 +55,11 @@ export async function sync(store: Store): Promise<SyncResult> {
       pulled.changed += r.changed;
     }
     const next = JSON.stringify(store.dump(), null, 2) + '\n';
-    if (existsSync(file) && readFileSync(file, 'utf8') === next) return { pulled, pushed: false };
+    const guideAdded = addRepoGuide(syncDir());
+    if (!guideAdded && existsSync(file) && readFileSync(file, 'utf8') === next) return { pulled, pushed: false };
 
     writeFileSync(file, next);
-    await git(['add', FILE]);
+    await git(['add', FILE, 'IMPORT.md']);
     // Git on Windows can change the line endings, so the file looks different when nothing in it is.
     if (await gitOk(['diff', '--cached', '--quiet'])) return { pulled, pushed: false };
     // Uses your own git name, so the sync history shows you (falls back if git has no name set).

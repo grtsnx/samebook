@@ -1,5 +1,6 @@
 // The questions Samebook asks when you leave something out (only in a real terminal).
 import * as p from '@clack/prompts';
+import { isTime, TIMES, type Time } from '../auto-backup.ts';
 import { guessKind, type ImportedRule } from '../importer.ts';
 import { DEFAULT_PAGE, guessPage, pageName, type Store } from '../store.ts';
 import { KINDS, type Kind, type NewNote, type NewPage, type Note, type NoteChanges, type Similar } from '../types.ts';
@@ -152,6 +153,18 @@ export async function askBackupPlace(places: { label: string; folder: string }[]
     placeholder: choice === GIT ? 'https://github.com/you/my-samebook.git' : '/Volumes/MyUSB',
     validate: (v) => (v?.trim() ? undefined : 'Type a place'),
   }), 'Nothing was backed up.').trim();
+}
+
+/** How often should it back up by itself? */
+export async function askHowOften(now: string | undefined): Promise<Time | 'off'> {
+  return orQuit(await p.select<Time | 'off'>({
+    message: 'How often should Samebook back up by itself?',
+    initialValue: isTime(now) || now === 'off' ? now : 'daily',
+    options: [
+      ...(Object.keys(TIMES) as Time[]).map((t) => ({ value: t, label: TIMES[t].label })),
+      { value: 'off', label: 'Never. Only when I ask', hint: 'run samebook backup yourself' },
+    ],
+  }), 'Nothing changed. Choose any time with: samebook backup auto');
 }
 
 /** Which backup? Gives back its file, or undefined for "just one note". */

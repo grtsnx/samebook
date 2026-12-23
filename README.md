@@ -390,6 +390,7 @@ samebook chapter rm writing                       # its notes move to General
 
 ```bash
 samebook backup [folder | private git repo]
+samebook backup auto [hourly | daily | weekly | monthly | off]
 samebook restore [backup | date | note id]
 samebook import [backup | rule files]
 samebook share [chapters]
@@ -433,6 +434,20 @@ samebook backup you/my-samebook     # a private GitHub repository
 
 - **A folder** gets a new file each time. Your older backups stay there.
 - **A private GitHub repository** updates itself after every change.
+
+Each backup comes with an `IMPORT.md`. It tells you how to bring your book back, step by step.
+
+### Let it back up by itself
+
+```bash
+samebook backup auto
+```
+
+Pick every hour, day, week or month. If you'd rather do it yourself, pick "Never. Only when I ask".
+
+- It happens while you use Samebook or an AI tool that's connected to it.
+- If your book hasn't changed, it doesn't make another copy.
+- If it can't save, for example because your USB stick isn't plugged in, `samebook check` tells you.
 
 ## Bring your book back
 
@@ -572,6 +587,8 @@ Keep anything the AI reads short. It's sent in every chat, so each word costs pe
 | `src/skills.ts` | The Agent skills chapter: finding what's installed |
 | `src/starter.ts` | The ready-made chapters |
 | `src/backup.ts` | Backups: saving them, finding them and putting them back |
+| `src/auto-backup.ts` | Backups that run by themselves |
+| `src/import-guide.ts` | The `IMPORT.md` that comes with each backup |
 | `src/share.ts` | Sharing chapters, and copying what someone shared |
 | `src/sync.ts` | Keeping computers in step through git |
 | `src/importer.ts` | Reading existing rule files |

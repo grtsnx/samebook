@@ -11,6 +11,7 @@
 //   - It doesn't repeat itself while the rules are still recent.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { backUpIfDue } from './auto-backup.ts';
 import { formatGuides, placeGuides, updateGuidesInBackground } from './guides.ts';
 import { listSkills, skillsHint, skillsLine } from './skills.ts';
 import { formatCompact, openStore, samebookHome, type Store } from './store.ts';
@@ -271,6 +272,7 @@ export async function runHook(app: HookApp): Promise<void> {
     event = input.hook_event_name;
     out = formatFor(app, event, contextFor(openStore(), input, app));
     if (momentOf(event) === 'start') updateGuidesInBackground();
+    if (momentOf(event) !== 'act') backUpIfDue();
   } catch {
     out = formatFor(app, event, '');
   }
