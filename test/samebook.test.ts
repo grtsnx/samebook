@@ -738,7 +738,7 @@ test('connect: hook settings are added once, removed cleanly, and leave other ho
   const spaced = `[[hooks.PreToolUse]]\nmatcher = "^Bash$"\n\n${copy('PreToolUse').split('\n').slice(1).join('\n')}`;
   expect(c.withoutTomlHooks(`${toml}\n${spaced}${spaced}${other}`)).toBe(`${toml}\n${other}`);
   // The hooks still count when the markers are gone, but not when one is missing.
-  const rewritten = `${toml}\n${copy('SessionStart')}${copy('UserPromptSubmit')}${copy('SubagentStart')}`;
+  const rewritten = `${toml}\n${copy('SessionStart')}${copy('UserPromptSubmit')}${copy('SubagentStart')}${copy('Stop')}`;
   expect(c.hasTomlHooks(withH)).toBe(true);
   expect(c.hasTomlHooks(rewritten + spaced)).toBe(true);
   expect(c.hasTomlHooks(rewritten)).toBe(false);

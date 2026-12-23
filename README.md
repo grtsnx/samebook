@@ -236,11 +236,29 @@ So Samebook brings them back:
 
 You may see "Samebook held this step" now and then, sometimes marked as an error. In Claude Code and Codex, that only happens when your AI still has to read a guide you added. That's it working, and you don't have to do anything.
 
-It makes sure your AI has read your rules. It can't promise your AI follows every one, so tell it when it slips.
+### What if your AI breaks a rule anyway?
+
+Reading a rule isn't the same as following it. So when your AI finishes, a second AI checks the work against your rules. If it breaks one, your AI has to fix it. This is called strict mode, and it's on from the start.
+
+- **You'll still see the first answer.** The corrected one comes right after it. Read the last one.
+- **It tries twice.** If a rule may still be broken after that, you're told which one.
+- **It isn't perfect.** The second AI can miss a broken rule, or send back good work.
+- **It works in Claude Code, Codex, Gemini and Cursor.** Codex asks you to approve Samebook's hooks first. Type `/hooks` inside Codex.
+- **The tool you're in does the check.** If it can't, because it isn't signed in for example, Samebook asks another AI tool on your computer. That tool then gets to read that piece of the chat. Lines that look like a password or key are hidden.
+
+"Keep it short" means different things to different people. To have the words counted, put a limit on the rule:
+
+```bash
+samebook edit <id> --tags max-words:150
+```
+
+Don't want it? Turn it off with `samebook strict off`, and back on with `samebook strict on`.
 
 ### Does it slow things down or cost more?
 
-Barely. AI tools charge by how much text they read, so Samebook sends as little as it can.
+Yes, a little. After each answer, the second AI needs about 5 to 10 seconds, and that uses some of your plan with that tool. If you pay per use, like with an OpenAI key in Codex, it adds to your bill. `samebook strict off` stops that.
+
+Handing over your rules costs very little. AI tools charge by how much text they read, so Samebook sends as little as it can.
 
 A small book is sent once, at the start of a chat. A bigger one is sent a chapter at a time, when a task needs it. In a short chat, nothing is sent twice unless it changed. In a long one, your rules are sent again from time to time so they aren't forgotten.
 
@@ -563,7 +581,7 @@ bun run ui:build # rebuild the browser page after changing ui/
 
 AI tools reach the book in two ways:
 
-- **Hooks.** The AI tool runs `samebook hook <app>` when a chat starts, on every message if it can, and before a tool that changes something. The command prints the chapters the task needs. If the rules are far back in the chat, it passes them on again: next to the step in Claude Code and Codex, or by holding that one step in Gemini and Cursor. A guide that still has to be read holds a step in every app. If anything goes wrong, it prints nothing, so it never blocks a chat.
+- **Hooks.** The AI tool runs `samebook hook <app>` when a chat starts, on every message if it can, before a tool that changes something, and when the AI is done. The command prints the chapters the task needs. If the rules are far back in the chat, it passes them on again: next to the step in Claude Code and Codex, or by holding that one step in Gemini and Cursor. A guide that still has to be read holds a step in every app. When the AI is done, it checks the work and sends it back if it breaks a rule, twice at most. If anything goes wrong, the chat simply goes on.
 - **An [MCP](https://modelcontextprotocol.io) server.** MCP is a standard way to give an AI new tools. `samebook serve` gives it four:
 
 | Tool | What it does |

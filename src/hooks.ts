@@ -12,11 +12,14 @@
 //   - It doesn't repeat itself while the rules are still recent.
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ASKED_BY_SAMEBOOK, readersFrom, type Reader } from './ai.ts';
 import { backUpIfDue } from './auto-backup.ts';
+import { readSettings } from './backup.ts';
 import { formatGuides, formatReadFirst, placeGuides, updateGuidesInBackground, type PlacedGuide } from './guides.ts';
 import { listSkills, skillsHint, skillsLine } from './skills.ts';
 import { formatCompact, openStore, samebookHome, type Store } from './store.ts';
-import { LEARNING_PAGE, type OpenedBook } from './types.ts';
+import { checkWork, PASS_ON, readTurn, rulesFor, type Outcome, type Tries, type Turn } from './strict.ts';
+import { errorMessage, LEARNING_PAGE, type OpenedBook } from './types.ts';
 import { VERSION } from './version.ts';
 
 export const HOOK_APPS = ['claude', 'codex', 'gemini', 'cursor'] as const;
@@ -37,6 +40,14 @@ export interface HookInput {
   agent_id?: string;
   tool_name?: string;
   tool_input?: unknown;
+  /** What the AI just answered, when it's done. */
+  last_assistant_message?: string | null;
+  prompt_response?: string;
+  /** Set when the AI is working on something we sent back. */
+  stop_hook_active?: boolean;
+  /** How the work ended, in Cursor: completed, aborted or error. */
+  status?: string;
+  cursor_version?: string;
 }
 
 type Moment = 'start' | 'prompt' | 'act' | 'shrink';
@@ -65,6 +76,7 @@ interface Seen {
   skills?: string[]; // skills already pointed out
   at?: number; // how big the chat was when all the rules were last given
   size?: number; // how big it is now, when we have to count it ourselves
+  tries?: Tries; // how often the newest work was sent back
 }
 
 const sessionsDir = (): string => join(samebookHome(), 'sessions');
@@ -312,6 +324,49 @@ export function formatFor(app: HookApp, event: string | undefined, text: string)
   return JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text } });
 }
 
+/** The moment the AI says it's done: "Stop" in Claude Code and Codex, "AfterAgent" in Gemini, "stop" in Cursor. */
+const isDone = (event: string | undefined): boolean => /^(?:stop|AfterAgent)$/i.test(event ?? '');
+const PROGRAMS: Record<HookApp, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', cursor: 'cursor-agent' };
+
+/** The work to check. Gemini hands over the message and the answer. The others save the whole chat in a file. */
+function finishedWork(app: HookApp, input: HookInput, before: Tries | undefined): Turn | undefined {
+  if (app === 'gemini') {
+    const { prompt, prompt_response: answer } = input;
+    if (!prompt || !answer) return undefined;
+    // After work is sent back, the message Gemini reports is ours.
+    const again = input.stop_hook_active && before;
+    return { id: again ? before.turn : crypto.randomUUID(), asked: [again ? before.asked ?? prompt : prompt], steps: [], answer, answerOnly: true };
+  }
+  const { transcript_path: file } = input;
+  if (!file || !existsSync(file)) throw new Error("this chat isn't being saved, so there's nothing to read");
+  return readTurn(file, input.last_assistant_message);
+}
+
+/** Says the outcome the way each app expects. Cursor can't show the person a message, so its AI is asked to pass it on. */
+function formatOutcome(app: HookApp, { sendBack, tell, tries }: Outcome): string {
+  if (app === 'cursor') return JSON.stringify(sendBack ? { followup_message: sendBack } : tell && tries ? { followup_message: `${PASS_ON}\n${tell}` } : {});
+  if (sendBack) return JSON.stringify({ decision: app === 'gemini' ? 'deny' : 'block', reason: sendBack });
+  return tell ? JSON.stringify({ systemMessage: tell }) : app === 'gemini' ? '{}' : '';
+}
+
+/** Strict mode, when the AI says it's done: sends the work back if it breaks a rule. */
+export async function whenDone(app: HookApp, store: Store, input: HookInput, readers: Reader[]): Promise<string> {
+  // Cursor also runs the hooks it finds in Claude Code's settings. Its own hook does the job there.
+  const inCursor = app === 'claude' && !!input.cursor_version;
+  const chat = input.session_id || input.conversation_id;
+  if (readSettings().strict === false || inCursor || !chat || (input.status && input.status !== 'completed')) return formatOutcome(app, {});
+  const { pages, tries } = readSeen(chat);
+  const folder = input.cwd || input.workspace_roots?.[0] || undefined;
+  let outcome: Outcome = {};
+  try {
+    const turn = finishedWork(app, input, tries);
+    if (turn) outcome = await checkWork(readers, turn, rulesFor(store, turn, folder, Object.keys(pages)), folder, tries);
+  } catch (e) { outcome = { tell: `Samebook couldn't check this answer: ${errorMessage(e)}` }; }
+  // Saved before the work goes back, so a chat can't be sent back forever.
+  if (outcome.tries) writeSeen(chat, { ...readSeen(chat), tries: outcome.tries });
+  return formatOutcome(app, outcome);
+}
+
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return '';
   const chunks: Buffer[] = [];
@@ -327,11 +382,12 @@ export async function runHook(app: HookApp): Promise<void> {
     const raw = await readStdin();
     const input = (raw.trim() ? JSON.parse(raw) : {}) as HookInput;
     event = input.hook_event_name;
-    out = formatFor(app, event, contextFor(openStore(), input, app));
+    if (process.env[ASKED_BY_SAMEBOOK]) throw new Error('Samebook is asking this AI itself');
+    out = isDone(event) ? await whenDone(app, openStore(), input, readersFrom(PROGRAMS[app])) : formatFor(app, event, contextFor(openStore(), input, app));
     if (momentOf(event) === 'start') updateGuidesInBackground();
     if (momentOf(event) !== 'act') backUpIfDue();
   } catch {
-    out = formatFor(app, event, '');
+    out = isDone(event) ? formatOutcome(app, {}) : formatFor(app, event, '');
   }
   if (out) process.stdout.write(out + '\n');
   process.exitCode = 0;

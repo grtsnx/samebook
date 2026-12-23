@@ -21,6 +21,8 @@ export interface BackupSettings {
   triedAt?: string;
   /** Why the last try didn't work. */
   problem?: string;
+  /** Strict mode: finished work is checked against the rules. On unless this is false. */
+  strict?: boolean;
 }
 
 const settingsFile = (): string => join(samebookHome(), 'config.json');

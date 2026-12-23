@@ -94,13 +94,16 @@ const hasNudge = (file: string | null): boolean | null =>
 // ---- hooks in JSON settings (Claude Code, Gemini) ----------------------------------
 /** The moments we hook into, each with the tools it's for ('' for all). */
 export type Events = Record<string, string>;
+/** The moment the AI is done, when its work is checked. That takes longer than the other moments. */
+const DONE = /^(?:stop|AfterAgent)$/i;
+const CHECK_SECONDS = 120;
 interface HookGroup { matcher?: string; hooks?: { type?: string; command?: string; [k: string]: unknown }[]; [k: string]: unknown }
 
 /** Settings with our hooks on the given events (other hooks untouched; running twice changes nothing). */
-export function withJsonHooks(cfg: Json, events: Events, command: string, extra: Json = {}): Json {
+export function withJsonHooks(cfg: Json, events: Events, command: string, extra: Json = {}, whenDone: Json = {}): Json {
   const next = withoutJsonHooks(cfg);
   const hooks = { ...(next.hooks as Record<string, HookGroup[]> | undefined) };
-  for (const [e, matcher] of Object.entries(events)) hooks[e] = [...(hooks[e] ?? []), { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, ...extra }] }];
+  for (const [e, matcher] of Object.entries(events)) hooks[e] = [...(hooks[e] ?? []), { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, ...extra, ...(DONE.test(e) ? whenDone : {}) }] }];
   return { ...next, hooks };
 }
 /** Settings with our hooks taken out. */
@@ -122,12 +125,12 @@ const hasJsonHooks = (cfg: Json, events: Events): boolean => Object.keys(events)
   ((cfg.hooks as Record<string, HookGroup[]> | undefined)?.[e] ?? []).some((g) => (g.hooks ?? []).some((h) => isOurHook(h.command))));
 
 // ---- hooks in Cursor's hooks.json --------------------------------------------------
-const CURSOR_EVENTS: Events = { sessionStart: '', preCompact: '', preToolUse: '^(Write|Edit|StrReplace|Delete|Shell|Task|MCP.*)$' };
+const CURSOR_EVENTS: Events = { sessionStart: '', preCompact: '', stop: '', preToolUse: '^(Write|Edit|StrReplace|Delete|Shell|Task|MCP.*)$' };
 interface CursorHook { command?: string; [k: string]: unknown }
 export function withCursorHooks(cfg: Json, command: string): Json {
   const next = withoutCursorHooks(cfg);
   const hooks = { ...(next.hooks as Record<string, CursorHook[]> | undefined) };
-  for (const [e, matcher] of Object.entries(CURSOR_EVENTS)) hooks[e] = [...(hooks[e] ?? []), { command, ...(matcher ? { matcher } : {}), timeout: 10 }];
+  for (const [e, matcher] of Object.entries(CURSOR_EVENTS)) hooks[e] = [...(hooks[e] ?? []), { command, ...(matcher ? { matcher } : {}), timeout: DONE.test(e) ? CHECK_SECONDS : 10 }];
   return { version: 1, ...next, hooks };
 }
 export function withoutCursorHooks(cfg: Json): Json {
@@ -176,8 +179,8 @@ const claudeJson = join(home, '.claude.json');
 const claudeSettings = join(home, '.claude', 'settings.json');
 const claudeNudge = join(home, '.claude', 'CLAUDE.md');
 // Every tool that changes something. Reading and searching are never held.
-const CLAUDE_EVENTS: Events = { SessionStart: '', UserPromptSubmit: '', SubagentStart: '', PreToolUse: '^(Edit|Write|NotebookEdit|Bash|PowerShell|Agent|Task|mcp__.*)$' };
-const CODEX_EVENTS: Events = { SessionStart: '', UserPromptSubmit: '', SubagentStart: '', PreToolUse: '^(apply_patch|Bash|mcp__.*)$' };
+const CLAUDE_EVENTS: Events = { SessionStart: '', UserPromptSubmit: '', SubagentStart: '', Stop: '', PreToolUse: '^(Edit|Write|NotebookEdit|Bash|PowerShell|Agent|Task|mcp__.*)$' };
+const CODEX_EVENTS: Events = { SessionStart: '', UserPromptSubmit: '', SubagentStart: '', Stop: '', PreToolUse: '^(apply_patch|Bash|mcp__.*)$' };
 const claudeMcp = (args: string[]): void => { execFileSync(Bun.which('claude') ?? 'claude', ['mcp', ...args], { stdio: 'ignore' }); };
 const claude: Tool = {
   name: 'claude', hooksWhere: '~/.claude/settings.json', nudgeFile: claudeNudge,
@@ -185,7 +188,7 @@ const claude: Tool = {
   connect() {
     for (const n of [NAME, ...OLD_NAMES]) { try { claudeMcp(['remove', '--scope', 'user', n]); } catch { /* not there */ } }
     claudeMcp(['add', '--scope', 'user', NAME, '--', CMD.command, ...CMD.args]);
-    writeJson(claudeSettings, withJsonHooks(readJson(claudeSettings), CLAUDE_EVENTS, hookCommand('claude'), { timeout: 10 }));
+    writeJson(claudeSettings, withJsonHooks(readJson(claudeSettings), CLAUDE_EVENTS, hookCommand('claude'), { timeout: 10 }, { timeout: CHECK_SECONDS }));
     addNudge(claudeNudge);
   },
   disconnect() {
@@ -266,9 +269,9 @@ function jsonApp(name: 'cursor' | 'gemini', mcpFile: string, nudgeFile: string |
 }
 
 const geminiSettings = join(home, '.gemini', 'settings.json');
-const GEMINI_EVENTS: Events = { SessionStart: '', BeforeAgent: '', PreCompress: '', BeforeTool: '^(write_file|replace|run_shell_command|mcp_.*)$' };
+const GEMINI_EVENTS: Events = { SessionStart: '', BeforeAgent: '', AfterAgent: '', PreCompress: '', BeforeTool: '^(write_file|replace|run_shell_command|mcp_.*)$' };
 const gemini = jsonApp('gemini', geminiSettings, join(home, '.gemini', 'GEMINI.md'), geminiSettings,
-  (cfg) => withJsonHooks(cfg, GEMINI_EVENTS, hookCommand('gemini'), { name: 'samebook', timeout: 10_000 }),
+  (cfg) => withJsonHooks(cfg, GEMINI_EVENTS, hookCommand('gemini'), { name: 'samebook', timeout: 10_000 }, { timeout: CHECK_SECONDS * 1000 }),
   withoutJsonHooks, (cfg) => hasJsonHooks(cfg, GEMINI_EVENTS));
 
 const cursorHooks = join(home, '.cursor', 'hooks.json');

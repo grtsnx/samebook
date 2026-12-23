@@ -93,6 +93,15 @@ async function chooseBackupTime(given: string | undefined): Promise<void> {
   print(ok(time === 'off' ? `Automatic backups are off. To back up yourself: ${cmd('samebook backup')}` : `${TIMES[time].label}, your book is saved to ${folder}`));
 }
 
+/** Turns strict mode on or off, or says which it is. */
+async function setStrict(given: string | undefined): Promise<void> {
+  const { readSettings, saveSettings } = await import('../src/backup.ts');
+  if (!given) return print(readSettings().strict === false ? `Strict mode is off. Turn it on with ${cmd('samebook strict on')}` : `Strict mode is on. Turn it off with ${cmd('samebook strict off')}`);
+  if (given !== 'on' && given !== 'off') return fail(`Use ${cmd('samebook strict on')} or ${cmd('samebook strict off')}`);
+  saveSettings({ strict: given === 'on' });
+  print(ok(given === 'on' ? 'Strict mode is on. Your AI tools get their work back when it breaks a rule.' : 'Strict mode is off.'));
+}
+
 /** The browser page, running in this process. */
 interface BrowserPage { /** opens it in the browser and says where it is */ show(onMap: boolean): string; close(): void }
 
@@ -638,6 +647,18 @@ samebook review main         everything since the main branch`,
     run: reviewChanges,
   },
 
+  {
+    names: ['strict'], group: 'Everyday', usage: 'samebook strict [on | off]', summary: 'check finished work, and send it back if it breaks a rule',
+    details: `When your AI finishes, a second AI checks the work against your rules. If it breaks one, your AI has to fix it.
+After 2 tries it stops, and tells you which rule may still be broken.
+It's on from the start, in every AI tool you connect. Each answer takes longer and uses more of your plan with that tool.
+
+samebook strict on
+samebook strict off
+
+To have the length of answers counted, put a limit on a rule: samebook edit <id> --tags max-words:150`,
+    run: ({ args }) => setStrict(args[0]),
+  },
   {
     names: ['learning', 'learned'], group: 'Everyday', usage: 'samebook learning', summary: 'sort what your AI tools noticed about you',
     details: `Your AI tools save what they notice in a chapter called Learning. Nothing there is followed until you put it in a chapter.`,
