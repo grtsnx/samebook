@@ -2,8 +2,9 @@
 // and right before the AI acts. The AI no longer has to remember to open the book.
 //
 // In a long chat, rules from the start drift far behind the newest work and stop being followed.
-// So they're handed over again once enough has happened. If the AI is about to act on old rules,
-// that one step is held, the rules are given as the reason, and the AI runs the step again.
+// So they're handed over again once enough has happened, even in the middle of work. Claude Code and Codex
+// can be given them while the step goes ahead. The other apps can only be told by holding that one step,
+// which the AI then runs again. A guide the AI still has to read holds a step in every app.
 //
 // Rules this file follows:
 //   - It must be fast, and must never break a chat. Any error means: say nothing, exit 0.
@@ -110,8 +111,11 @@ const checkLine = (notes: number, guides: string[]): string =>
   'If the user says "samebook check", run nothing and reply with only this list: ' +
   `Samebook v${VERSION} is connected; ${notes} saved note${notes === 1 ? '' : 's'}; guides: ${guides.join(', ') || 'none'}.`;
 
-const HOLD = 'Samebook held this step so you can read the user\'s saved rules first. The user did not refuse it, and nothing is broken. ' +
+export const HOLD = 'Samebook held this step so you can read the user\'s saved rules first. The user did not refuse it, and nothing is broken. ' +
   'Check the step against the rules below, change it if it goes against one, then run it again. It will go through.';
+
+const REMINDER = 'Samebook is passing on the user\'s saved rules. This step was not stopped. ' +
+  'If it goes against a rule below, put it right, and follow the rules from here on.';
 
 const joinLines = (...parts: string[]): string => parts.filter(Boolean).join('\n');
 
@@ -223,7 +227,10 @@ export function onlyLooks(tool: string, toolInput: unknown): boolean {
   });
 }
 
-/** The text to hand the AI, or '' when there's nothing to say. Before an action, any text means "hold it". */
+/** Apps that take text before a step without stopping it. A held step shows up as an error, so it's kept for when it's needed. */
+const TAKES_TEXT_BEFORE_A_STEP: ReadonlySet<HookApp | undefined> = new Set<HookApp>(['claude', 'codex']);
+
+/** The text to hand the AI, or '' when there's nothing to say. Before an action, text that starts with HOLD stops the step. */
 export function contextFor(store: Store, input: HookInput, app?: HookApp): string {
   const moment = momentOf(input.hook_event_name);
   const folder = input.cwd || input.workspace_roots?.[0] || undefined;
@@ -282,7 +289,7 @@ export function contextFor(store: Store, input: HookInput, app?: HookApp): strin
   const skills = fitting.map((s) => `An installed skill that may fit this message: ${s.name}. To use it, read ${s.path} first.`).join('\n');
   const rules = (header: string, closed: OpenedBook['closed']): string =>
     fresh.length || closed.length ? cap(`${header}\n${formatCompact({ pages: fresh, closed }, { closed: closed.length > 0 })}`) : '';
-  if (moment === 'act') return joinLines(HOLD, guides, rules(HEADER, []), readFirst);
+  if (moment === 'act') return joinLines(readFirst || !TAKES_TEXT_BEFORE_A_STEP.has(app) ? HOLD : REMINDER, guides, rules(HEADER, []), readFirst);
   if (!old) return joinLines(guides, rules(MORE_HEADER, []), skills, readFirst);
 
   const total = store.list().filter((n) => n.page !== LEARNING_PAGE).length;
@@ -297,7 +304,7 @@ export function formatFor(app: HookApp, event: string | undefined, text: string)
     if (app === 'cursor') return JSON.stringify(text ? { permission: 'deny', agent_message: text, user_message: 'Samebook: reading your rules first' } : { permission: 'allow' });
     if (!text) return app === 'gemini' ? '{}' : '';
     return JSON.stringify(app === 'gemini' ? { decision: 'deny', reason: text }
-      : { hookSpecificOutput: { hookEventName: event, permissionDecision: 'deny', permissionDecisionReason: text } });
+      : { hookSpecificOutput: { hookEventName: event, ...(text.startsWith(HOLD) ? { permissionDecision: 'deny', permissionDecisionReason: text } : { additionalContext: text }) } });
   }
   if (app === 'cursor') return JSON.stringify(text ? { additional_context: text } : {});
   if (!text) return app === 'gemini' ? '{}' : '';

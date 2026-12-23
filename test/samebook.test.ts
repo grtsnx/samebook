@@ -608,10 +608,31 @@ test('guides: one whose folder was moved can still be disconnected and made agai
   }
 });
 
+test('hooks: rules on their own never stop a step in Claude Code and Codex', async () => {
+  const { contextFor, HOLD } = await import('../src/hooks.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const s = openStore();
+    s.add({ kind: 'avoid', text: 'No purple gradients' });
+    const say = (app: 'claude' | 'codex' | 'gemini' | 'cursor', event: string, more: object = {}): string =>
+      contextFor(s, { hook_event_name: event, session_id: app, cwd: '/tmp', tool_name: 'Write', tool_input: { file_path: '/a' }, ...more }, app);
+    for (const app of ['claude', 'codex', 'gemini', 'cursor'] as const) {
+      const text = say(app, 'PreToolUse');
+      expect(text).toContain('No purple gradients');
+      expect([app, text.startsWith(HOLD)]).toEqual([app, app === 'gemini' || app === 'cursor']);
+      expect(say(app, 'PreToolUse')).toBe('');
+    }
+  } finally { process.env.SAMEBOOK_HOME = prev; }
+});
+
 test('hooks: holding a step is said the way each app expects', async () => {
-  const { formatFor } = await import('../src/hooks.ts');
-  expect(JSON.parse(formatFor('claude', 'PreToolUse', 'R')).hookSpecificOutput).toEqual({ hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'R' });
-  expect(JSON.parse(formatFor('codex', 'PreToolUse', 'R')).hookSpecificOutput.permissionDecision).toBe('deny');
+  const { formatFor, HOLD } = await import('../src/hooks.ts');
+  for (const app of ['claude', 'codex'] as const) {
+    expect(JSON.parse(formatFor(app, 'PreToolUse', HOLD)).hookSpecificOutput).toEqual({ hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: HOLD });
+    // Rules on their own are passed on without stopping the step, and without deciding whether it's allowed.
+    expect(JSON.parse(formatFor(app, 'PreToolUse', 'R')).hookSpecificOutput).toEqual({ hookEventName: 'PreToolUse', additionalContext: 'R' });
+  }
   expect(JSON.parse(formatFor('gemini', 'BeforeTool', 'R'))).toEqual({ decision: 'deny', reason: 'R' });
   expect(JSON.parse(formatFor('cursor', 'preToolUse', 'R'))).toMatchObject({ permission: 'deny', agent_message: 'R' });
   expect(formatFor('claude', 'PreToolUse', '')).toBe('');
@@ -866,7 +887,7 @@ test('guides: connect once, helpers are told, and a new version reaches a chat a
 });
 
 test('guides: a message for one asks to read it first, until it is read', async () => {
-  const { contextFor } = await import('../src/hooks.ts');
+  const { contextFor, HOLD } = await import('../src/hooks.ts');
   const { connectGuide } = await import('../src/guides.ts');
   const { addStarterPages } = await import('../src/starter.ts');
   const prev = process.env.SAMEBOOK_HOME;
@@ -891,7 +912,7 @@ test('guides: a message for one asks to read it first, until it is read', async 
     }
 
     // drawing without reading it is held, once
-    expect(draw()).toContain('STOP.');
+    expect(draw().startsWith(HOLD)).toBe(true); // a guide still to be read stops the step in every app
     expect(draw()).toBe('');
 
     // once it's been opened, Samebook stops asking

@@ -231,10 +231,10 @@ It happens. Your rules are read at the start, then hours of work pile up on top 
 So Samebook brings them back:
 
 - **When you send a message** in a chat that has grown long, your rules go with it.
-- **Before your AI changes something,** if your rules are far behind, Samebook holds that one step. Your AI reads the rules, fixes the step if it breaks one, then carries on.
+- **Before your AI changes something,** if your rules are far behind, Samebook hands them over again. In Claude Code and Codex the step carries on. In Gemini and Cursor, Samebook has to hold that one step first.
 - **When a helper joins in.** Some AI tools start other agents to help. Those get your rules too.
 
-You may see "Samebook held this step" now and then. That's it working, and you don't have to do anything.
+You may see "Samebook held this step" now and then, sometimes marked as an error. In Claude Code and Codex, that only happens when your AI still has to read a guide you added. That's it working, and you don't have to do anything.
 
 It makes sure your AI has read your rules. It can't promise your AI follows every one, so tell it when it slips.
 
@@ -563,7 +563,7 @@ bun run ui:build # rebuild the browser page after changing ui/
 
 AI tools reach the book in two ways:
 
-- **Hooks.** The AI tool runs `samebook hook <app>` when a chat starts, on every message if it can, and before a tool that changes something. The command prints the chapters the task needs. If the rules are far back in the chat, it holds that one step until they've been read. If anything goes wrong, it prints nothing, so it never blocks a chat.
+- **Hooks.** The AI tool runs `samebook hook <app>` when a chat starts, on every message if it can, and before a tool that changes something. The command prints the chapters the task needs. If the rules are far back in the chat, it passes them on again: next to the step in Claude Code and Codex, or by holding that one step in Gemini and Cursor. A guide that still has to be read holds a step in every app. If anything goes wrong, it prints nothing, so it never blocks a chat.
 - **An [MCP](https://modelcontextprotocol.io) server.** MCP is a standard way to give an AI new tools. `samebook serve` gives it four:
 
 | Tool | What it does |
