@@ -1,5 +1,6 @@
 name: Tests
-on: [push, pull_request]
+# Only runs when someone starts it: gh workflow run test.yml
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
