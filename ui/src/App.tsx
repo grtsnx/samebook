@@ -4,10 +4,12 @@ import { SearchIcon } from "lucide-react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { BookContext } from "@/components/book-context"
 import { ChapterView } from "@/components/chapter-view"
+import { MapView } from "@/components/map-view"
 import { NewChapterDialog } from "@/components/new-chapter-dialog"
 import { NoteDialog } from "@/components/note-dialog"
 import { ForgottenView, PreviewView } from "@/components/preview-view"
 import { SearchCommand, useSearchShortcut } from "@/components/search-command"
+import { SkillsView } from "@/components/skills-view"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -25,12 +27,15 @@ import { ToastProvider } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useBook, useView, type View } from "@/hooks/use-book"
 import { titleOf } from "@/lib/book"
+import { cn } from "@/lib/utils"
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
 function heading(view: View, pages: Parameters<typeof titleOf>[0]): string {
   if (view.kind === "preview") return "What helpers get"
   if (view.kind === "forgotten") return "Forgotten"
+  if (view.kind === "map") return "Memory map"
+  if (view.kind === "skills") return "Agent skills"
   return titleOf(pages, view.name)
 }
 
@@ -83,7 +88,12 @@ export function App() {
                   </KbdGroup>
                 </Button>
               </header>
-              <main className="mx-auto w-full max-w-4xl px-4 py-5 md:px-6 md:py-6">
+              <main
+                className={cn(
+                  "mx-auto w-full px-4 py-5 md:px-6 md:py-6",
+                  view.kind !== "map" && "max-w-4xl"
+                )}
+              >
                 {book.error ? (
                   <Empty>
                     <EmptyHeader>
@@ -104,6 +114,10 @@ export function App() {
                   <PreviewView />
                 ) : view.kind === "forgotten" ? (
                   <ForgottenView />
+                ) : view.kind === "map" ? (
+                  <MapView />
+                ) : view.kind === "skills" ? (
+                  <SkillsView />
                 ) : (
                   <ChapterView name={view.name} />
                 )}

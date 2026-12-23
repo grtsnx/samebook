@@ -5,6 +5,7 @@ import {
   PlusIcon,
   ScanSearchIcon,
   SunIcon,
+  WaypointsIcon,
 } from "lucide-react"
 
 import { useBookContext } from "@/components/book-context"
@@ -46,7 +47,8 @@ export function Logo() {
 }
 
 export function AppSidebar() {
-  const { pages, notes, loading, view, go, newChapter } = useBookContext()
+  const { pages, notes, skills, loading, view, go, newChapter } =
+    useBookContext()
   const active = notes.filter(isActive)
   const forgotten = notes.length - active.length
   const count = (name: string) => active.filter((n) => n.page === name).length
@@ -74,6 +76,22 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent>
+        <SidebarGroup className="pb-0">
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={view.kind === "map"}
+                  onClick={() => go({ kind: "map" })}
+                >
+                  <WaypointsIcon />
+                  <span>Memory map</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
         <SidebarGroup>
           <SidebarGroupLabel>Chapters</SidebarGroupLabel>
           <Tooltip>
@@ -114,6 +132,19 @@ export function AppSidebar() {
                       )}
                     </SidebarMenuItem>
                   ))}
+              {skills.length > 0 && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={view.kind === "skills"}
+                    onClick={() => go({ kind: "skills" })}
+                  >
+                    <span className="truncate">Agent skills</span>
+                  </SidebarMenuButton>
+                  <SidebarMenuBadge className="tabular-nums">
+                    {skills.length}
+                  </SidebarMenuBadge>
+                </SidebarMenuItem>
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

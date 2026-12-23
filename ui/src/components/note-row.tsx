@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 
 import { useBookContext } from "@/components/book-context"
+import { LearningActions } from "@/components/learning-actions"
 import { Button } from "@/components/ui/button"
 import {
   Menu,
@@ -24,9 +25,17 @@ import {
   MenuTrigger,
 } from "@/components/ui/menu"
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
+import { useNoteActions } from "@/hooks/use-note-actions"
 import { api, type Kind, type Note } from "@/lib/api"
-import { ago, KIND, KINDS, shortAgo, sourceLabel, titleOf } from "@/lib/book"
-import { notify } from "@/lib/notify"
+import {
+  ago,
+  KIND,
+  KINDS,
+  LEARNING_PAGE,
+  shortAgo,
+  sourceLabel,
+  titleOf,
+} from "@/lib/book"
 import { cn } from "@/lib/utils"
 
 export function KindDot({
@@ -99,22 +108,10 @@ export function NoteRow({
   readOnly?: boolean
 }) {
   const { pages, run, editNote } = useBookContext()
+  const { forget } = useNoteActions()
   const from = sourceLabel(note.source)
   const gone = !!(note.deleted_at || note.superseded_by)
   const when = note.deleted_at ?? note.created_at
-
-  const forget = async () => {
-    const done = await run(() => api.forget(note.id))
-    if (done) {
-      notify.done("Forgotten", {
-        description: note.text,
-        action: {
-          label: "Undo",
-          onClick: () => void run(() => api.restore(note.id)),
-        },
-      })
-    }
-  }
 
   return (
     <li className="group/note flex min-h-10 items-start gap-3 px-3 py-2.5 hover:bg-muted/32">
@@ -127,18 +124,23 @@ export function NoteRow({
         </TooltipPopup>
       </Tooltip>
 
-      <p
-        className={cn(
-          "min-w-0 flex-1 text-sm/5 text-pretty",
-          gone && "text-muted-foreground line-through"
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <p
+          className={cn(
+            "text-sm/5 text-pretty",
+            gone && "text-muted-foreground line-through"
+          )}
+          onDoubleClick={readOnly || gone ? undefined : () => editNote(note.id)}
+        >
+          {note.text}
+          {note.why && (
+            <span className="text-muted-foreground"> — {note.why}</span>
+          )}
+        </p>
+        {note.page === LEARNING_PAGE && !gone && !readOnly && (
+          <LearningActions note={note} />
         )}
-        onDoubleClick={readOnly || gone ? undefined : () => editNote(note.id)}
-      >
-        {note.text}
-        {note.why && (
-          <span className="text-muted-foreground"> — {note.why}</span>
-        )}
-      </p>
+      </div>
 
       <div className="flex shrink-0 items-center gap-2 text-xs/5 text-muted-foreground">
         {showChapter && (
@@ -229,7 +231,10 @@ export function NoteRow({
                   </MenuSub>
                 </MenuGroup>
                 <MenuSeparator />
-                <MenuItem variant="destructive" onClick={() => void forget()}>
+                <MenuItem
+                  variant="destructive"
+                  onClick={() => void forget(note)}
+                >
                   <Trash2Icon />
                   Forget
                 </MenuItem>

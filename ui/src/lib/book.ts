@@ -1,35 +1,43 @@
 // Words and small helpers shared across the page.
+import { LEARNING_PAGE, SUGGESTED } from "@core/types.ts"
+
 import type { Kind, Note, Page } from "@/lib/api"
+
+export { LEARNING_PAGE }
 
 export const KINDS: Kind[] = ["rule", "like", "avoid", "decision"]
 
 export const KIND: Record<
   Kind,
-  { label: string; group: string; hint: string; dot: string }
+  { label: string; group: string; hint: string; dot: string; ring: string }
 > = {
   rule: {
     label: "Rule",
     group: "Rules",
     hint: "Always do this",
     dot: "bg-kind-rule",
+    ring: "border-kind-rule",
   },
   like: {
     label: "Like",
     group: "Likes",
     hint: "My taste",
     dot: "bg-kind-like",
+    ring: "border-kind-like",
   },
   avoid: {
     label: "Avoid",
     group: "Avoid",
     hint: "Never do this",
     dot: "bg-kind-avoid",
+    ring: "border-kind-avoid",
   },
   decision: {
     label: "Decision",
     group: "Decisions",
     hint: "Already decided",
     dot: "bg-kind-decision",
+    ring: "border-kind-decision",
   },
 }
 
@@ -80,7 +88,13 @@ export function opensSummary(p: Page): string {
 }
 
 export const titleOf = (pages: Page[], name: string): string =>
-  pages.find((p) => p.name === name)?.title ?? name
+  pages.find((p) => p.name === name)?.title ??
+  name.charAt(0).toUpperCase() + name.slice(1)
+
+/** The chapter that something in Learning may belong in. */
+export const suggestedPage = (n: Note): string =>
+  n.tags.find((t) => t.startsWith(SUGGESTED))?.slice(SUGGESTED.length) ||
+  DEFAULT_PAGE
 
 export const isActive = (n: Note): boolean => !n.deleted_at && !n.superseded_by
 

@@ -1,5 +1,10 @@
 import * as React from "react"
-import { BookOpenIcon, FileTextIcon, FolderIcon, Settings2Icon } from "lucide-react"
+import {
+  BookOpenIcon,
+  FileTextIcon,
+  FolderIcon,
+  Settings2Icon,
+} from "lucide-react"
 
 import { useBookContext } from "@/components/book-context"
 import { ChapterSheet } from "@/components/chapter-sheet"
@@ -15,7 +20,7 @@ import {
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
-import { KIND, KINDS, isActive, titleOf } from "@/lib/book"
+import { KIND, KINDS, LEARNING_PAGE, isActive, titleOf } from "@/lib/book"
 
 export function ChapterView({ name }: { name: string }) {
   const { pages, notes, guides, loading, go } = useBookContext()
@@ -42,6 +47,8 @@ export function ChapterView({ name }: { name: string }) {
     )
   }
 
+  // Learning only holds what AI tools noticed, so there's nothing to write or set up there.
+  const learning = page.name === LEARNING_PAGE
   const mine = notes.filter((n) => n.page === page.name && isActive(n))
   const inside = guides.filter((g) => g.page === page.name)
   const openedBy = pages.filter((p) => p.includes.includes(page.name))
@@ -66,10 +73,12 @@ export function ChapterView({ name }: { name: string }) {
           <h1 className="truncate text-xl font-semibold tracking-tight">
             {page.title}
           </h1>
-          <Badge variant={page.opens === "always" ? "default" : "secondary"}>
-            <BookOpenIcon />
-            {page.opens === "always" ? "Every task" : "When relevant"}
-          </Badge>
+          {!learning && (
+            <Badge variant={page.opens === "always" ? "default" : "secondary"}>
+              <BookOpenIcon />
+              {page.opens === "always" ? "Every task" : "When relevant"}
+            </Badge>
+          )}
           {page.folders.map((f) => (
             <Tooltip key={f}>
               <TooltipTrigger render={<Badge variant="outline" />}>
@@ -79,22 +88,24 @@ export function ChapterView({ name }: { name: string }) {
               <TooltipPopup>Also opens in {f}</TooltipPopup>
             </Tooltip>
           ))}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="ms-auto"
-                  aria-label="Chapter settings"
-                  onClick={() => setSettingsOpen(true)}
-                />
-              }
-            >
-              <Settings2Icon />
-            </TooltipTrigger>
-            <TooltipPopup>Chapter settings</TooltipPopup>
-          </Tooltip>
+          {!learning && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="ms-auto"
+                    aria-label="Chapter settings"
+                    onClick={() => setSettingsOpen(true)}
+                  />
+                }
+              >
+                <Settings2Icon />
+              </TooltipTrigger>
+              <TooltipPopup>Chapter settings</TooltipPopup>
+            </Tooltip>
+          )}
         </div>
         {(page.about || page.includes.length > 0 || openedBy.length > 0) && (
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm text-muted-foreground">
@@ -131,15 +142,25 @@ export function ChapterView({ name }: { name: string }) {
         </div>
       ))}
 
-      <NoteComposer chapter={page.name} chapterTitle={page.title} />
+      {learning ? (
+        <p className="text-sm text-pretty text-muted-foreground">
+          Your AI tools don’t follow anything here until you put it in a
+          chapter.
+        </p>
+      ) : (
+        <NoteComposer chapter={page.name} chapterTitle={page.title} />
+      )}
 
       {mine.length === 0 ? (
         <Empty className="border border-dashed py-10">
           <EmptyHeader>
-            <EmptyTitle>Nothing in {page.title} yet</EmptyTitle>
+            <EmptyTitle>
+              {learning ? "Nothing to sort" : `Nothing in ${page.title} yet`}
+            </EmptyTitle>
             <EmptyDescription>
-              Add a note above, or tell any AI helper “save this in {page.title}
-              : …”.
+              {learning
+                ? "When an AI tool notices how you like to work, it shows up here."
+                : `Add a note above, or tell any AI helper “save this in ${page.title}: …”.`}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import { join, dirname, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { placeGuides } from './guides.ts';
+import { listSkills } from './skills.ts';
 import { openStore, type Store } from './store.ts';
 import { syncSoon } from './sync.ts';
 import { VERSION } from './version.ts';
@@ -29,10 +30,12 @@ function asset(pathname: string): { body: Buffer; type: string } | undefined {
   return type ? { body: readFileSync(file), type } : undefined;
 }
 
-export interface UiOptions { port?: number; open?: boolean; store?: Store }
+export interface UiOptions { /** left out, it's 4317, or any free one when that's taken */ port?: number; open?: boolean; store?: Store; /** the part of the page to start on, like "map" */ view?: string }
 export interface UiHandle { server: Server; url: string; token: string }
 
-export function startUi({ port = 4317, open = true, store = openStore() }: UiOptions = {}): Promise<UiHandle> {
+const USUAL_PORT = 4317;
+
+export function startUi({ port, open = true, store = openStore(), view }: UiOptions = {}): Promise<UiHandle> {
   const token = randomBytes(24).toString('hex');
 
   const server = createServer(async (req, res) => {
@@ -79,6 +82,9 @@ export function startUi({ port = 4317, open = true, store = openStore() }: UiOpt
       if (section === 'guides' && req.method === 'GET') {
         return send(200, placeGuides(store).map(({ name, title, version, about, page }) => ({ name, title, version, about, page })));
       }
+      if (section === 'skills' && req.method === 'GET') {
+        return send(200, listSkills().map(({ name, about, tools }) => ({ name, about, tools })));
+      }
       if (section === 'pages') {
         if (req.method === 'GET' && !id) return send(200, store.pages());
         if (req.method === 'POST' && !id) return done(store.addPage(body as unknown as NewPage));
@@ -92,11 +98,16 @@ export function startUi({ port = 4317, open = true, store = openStore() }: UiOpt
   });
 
   return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => {
+    server.on('error', (e: NodeJS.ErrnoException) => {
+      if (e.code === 'EADDRINUSE' && port === undefined) server.listen(0, '127.0.0.1');
+      else reject(e.code === 'EADDRINUSE' ? new Error(`something else is using port ${port}. Try another one with --port`) : e);
+    });
+    server.once('listening', () => {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-      if (open) execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], () => {});
+      const page = view ? `${url}#${view}` : url;
+      if (open) execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [page], () => {});
       resolve({ server, url, token });
     });
+    server.listen(port ?? USUAL_PORT, '127.0.0.1');
   });
 }

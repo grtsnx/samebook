@@ -282,9 +282,33 @@ test('ui: pages and notes work with the token; other sites and hosts refused', a
     const opened = await (await fetch(url + 'api/open?topic=' + encodeURIComponent('restyle the buttons'), { headers: h })).json();
     expect(opened.pages[0].page.name).toBe('general');
     expect((await fetch(url + 'api/open?topic=x')).status).toBe(403);
+
+    // agent skills, without the folders they live in
+    const skills = await (await fetch(url + 'api/skills', { headers: h })).json();
+    expect(Array.isArray(skills)).toBe(true);
+    for (const skill of skills) expect(Object.keys(skill).sort()).toEqual(['about', 'name', 'tools']);
   } finally {
     server.close();
   }
+});
+
+test('ui: finds a free port when the usual one is taken, and says so when yours is', async () => {
+  const { startUi } = await import('../src/ui.ts');
+  const first = await startUi({ port: 0, open: false, store: openStore(tmp()) });
+  const taken = Number(new URL(first.url).port);
+  await expect(startUi({ port: taken, open: false, store: openStore(tmp()) })).rejects.toThrow(`port ${taken}`);
+  const usual = await startUi({ open: false, store: openStore(tmp()) });
+  const next = await startUi({ open: false, store: openStore(tmp()) });
+  expect(new URL(next.url).port).not.toBe(new URL(usual.url).port);
+  for (const { server } of [first, usual, next]) server.close();
+});
+
+test('learning: moving something out by editing it drops the suggestion, and Undo brings it back', () => {
+  const s = openStore(tmp());
+  const seen = s.learn({ text: 'Prefers pill buttons', page: 'design' })!;
+  expect(s.update(seen.id, { page: 'writing' }).tags).toEqual([]);
+  expect(s.update(seen.id, { page: 'learning', tags: seen.tags }).tags).toEqual(['for:design']);
+  expect(s.learned()).toMatchObject([{ suggested: 'design' }]);
 });
 
 // ---------------------------------------------------------------------------------
@@ -802,6 +826,7 @@ test("prompt: the AI's answer is checked before anything happens", () => {
   expect(read({ notes: [{ text: 'x', kind: 'nonsense' }, { text: '', kind: 'rule' }, null] }).notes).toEqual([]);
   expect(read({ notes: [], command: 'find', words: '--all' }).command).toEqual(['find', '--', '--all']);
   expect(read({ notes: [], command: 'rm', words: 'everything' }).command).toBeUndefined();
+  expect(read({ notes: [], command: 'memory', words: 'my map' }).command).toEqual(['memory']);
   expect(read({ reply: 'hi\x1b[2Jthere' }).reply).toBe('hi [2Jthere');
   expect(read(undefined).reply).toContain('/add');
 });

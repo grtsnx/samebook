@@ -1,6 +1,12 @@
 import * as React from "react"
 
-import { api, type GuidePage, type Note, type Page } from "@/lib/api"
+import {
+  api,
+  type GuidePage,
+  type Note,
+  type Page,
+  type Skill,
+} from "@/lib/api"
 import { DEFAULT_PAGE } from "@/lib/book"
 import { notify } from "@/lib/notify"
 
@@ -8,12 +14,19 @@ export type View =
   | { kind: "chapter"; name: string }
   | { kind: "preview" }
   | { kind: "forgotten" }
+  | { kind: "map" }
+  | { kind: "skills" }
 
-/** The view lives in the address bar (#page=design, #preview, #forgotten) so links and Back work. */
+/** The view lives in the address bar (#page=design, #map) so links and Back work. */
 function readView(): View {
   const hash = decodeURIComponent(location.hash.slice(1))
-  if (hash === "preview") return { kind: "preview" }
-  if (hash === "forgotten") return { kind: "forgotten" }
+  if (
+    hash === "preview" ||
+    hash === "forgotten" ||
+    hash === "map" ||
+    hash === "skills"
+  )
+    return { kind: hash }
   const name = /^page=(.+)$/.exec(hash)?.[1]
   return { kind: "chapter", name: name ?? DEFAULT_PAGE }
 }
@@ -42,6 +55,7 @@ export interface Book {
   /** every note, including forgotten and replaced ones */
   notes: Note[]
   guides: GuidePage[]
+  skills: Skill[]
   loading: boolean
   error?: string
   reload: () => Promise<void>
@@ -53,6 +67,7 @@ export function useBook(): Book {
   const [pages, setPages] = React.useState<Page[]>([])
   const [notes, setNotes] = React.useState<Note[]>([])
   const [guides, setGuides] = React.useState<GuidePage[]>([])
+  const [skills, setSkills] = React.useState<Skill[]>([])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string>()
 
@@ -74,6 +89,8 @@ export function useBook(): Book {
 
   React.useEffect(() => {
     void reload()
+    // Installed skills rarely change, so once is enough. The rest of the page works without them.
+    api.skills().then(setSkills, () => {})
     // Notes can change from other helpers while the page is open: refresh when you come back to it.
     const onFocus = () => void reload()
     window.addEventListener("focus", onFocus)
@@ -94,5 +111,5 @@ export function useBook(): Book {
     [reload]
   )
 
-  return { pages, notes, guides, loading, error, reload, run }
+  return { pages, notes, guides, skills, loading, error, reload, run }
 }

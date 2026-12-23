@@ -45,16 +45,25 @@ export interface GuidePage {
   page: string
 }
 
+/** A set of instructions installed for one or more AI tools. */
+export interface Skill {
+  name: string
+  about: string
+  tools: string[]
+}
+
 export interface NoteInput {
   page: string
   kind: Kind
   text: string
   why?: string
+  tags?: string[]
 }
 
 export const api = {
   pages: () => call<Page[]>("GET", "/pages"),
   guides: () => call<GuidePage[]>("GET", "/guides"),
+  skills: () => call<Skill[]>("GET", "/skills"),
   notes: (inactive = false) =>
     call<Note[]>("GET", `/notes${inactive ? "?inactive=1" : ""}`),
   addNote: (note: NoteInput) => call<AddResult>("POST", "/notes", note),

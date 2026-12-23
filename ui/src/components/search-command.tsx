@@ -5,6 +5,8 @@ import {
   PencilLineIcon,
   PlusIcon,
   ScanSearchIcon,
+  WandSparklesIcon,
+  WaypointsIcon,
 } from "lucide-react"
 
 import { useBookContext } from "@/components/book-context"
@@ -68,6 +70,18 @@ export function SearchCommand({
           label: "New chapter",
           icon: <PlusIcon />,
           run: newChapter,
+        },
+        {
+          value: "map",
+          label: "Memory map",
+          icon: <WaypointsIcon />,
+          run: () => go({ kind: "map" }),
+        },
+        {
+          value: "skills",
+          label: "Agent skills",
+          icon: <WandSparklesIcon />,
+          run: () => go({ kind: "skills" }),
         },
         {
           value: "preview",

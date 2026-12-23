@@ -11,7 +11,7 @@
 ![Bun](https://img.shields.io/badge/runs_on-Bun-fbf0df?style=flat-square&logo=bun&logoColor=black)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
-<img src="docs/screenshot.png" alt="Samebook in the browser: a sidebar of chapters, and the Design chapter with its rules, likes, things to avoid and decisions" width="820">
+<img src="docs/screenshot.png" alt="The memory map: You in the middle, with chapters around you and a coloured dot for each note" width="820">
 
 </div>
 
@@ -107,6 +107,21 @@ From then on, your AI tools are told to check the book before they start anythin
 | 🟢 **Like** | my taste | *Rounded corners and lots of white space* |
 | 🔴 **Avoid** | never do this | *No purple gradients* |
 | 🟣 **Decision** | already decided, don't reopen it | *We use Postgres* |
+
+## See your memory map
+
+```bash
+samebook memory
+```
+
+This opens the map you saw at the top, in your browser. Inside Samebook, type `/memory`.
+
+- **You're in the middle,** with your chapters around you.
+- **Each dot is a note.** Point at one to read it. Click it to edit or forget it.
+- **Hollow dots** are things your AI noticed. Nothing follows them until you put them in a chapter.
+- **Pull anything around.** It bounces back.
+
+New notes appear by themselves while the map is open.
 
 ## See what your AI noticed
 
@@ -288,7 +303,9 @@ To change or remove a note, run `samebook edit` or `samebook rm` and pick it fro
 
 ### Prefer a page to click around in?
 
-Run `samebook ui`. It opens the page you saw at the top, in your browser.
+Run `samebook ui`. It opens your book in the browser.
+
+<img src="docs/chapter.png" alt="The Design chapter in the browser, with its rules, likes and things to avoid" width="820">
 
 Press <kbd>⌘K</kbd> to search. Open **What helpers get** and type a task to see which chapters your AI would be given.
 
@@ -309,7 +326,8 @@ samebook rm [id]                         # forget (can be undone)
 samebook undo                            # bring back the last note you forgot
 samebook history [id]
 samebook open [task words]
-samebook ui
+samebook ui                              # your book in the browser
+samebook memory                          # everything your AI tools know, as a map
 samebook learning                        # sort what your AI tools noticed
 samebook skills [words]                  # agent skills on this computer
 ```
@@ -516,6 +534,7 @@ Keep anything the AI reads short. It's sent in every chat, so each word costs pe
 | `src/ui.ts` | The small local server behind the browser page |
 | `install.sh` | The installer, which asks before it adds Bun |
 | `ui/` | The browser page: React, Tailwind and [coss ui](https://coss.com/ui) (Base UI components, added with the shadcn CLI). Built into `ui/dist`, which is committed |
+| `ui/src/lib/memory-map.ts` | The memory map: where everything sits, and the springs that make it bounce |
 | `src/cli/` | The terminal: colours, layouts, the full-window prompt, and asking an AI to sort what you type |
 | `src/types.ts` | Shared types |
 | `bin/samebook.ts` | The `samebook` command |

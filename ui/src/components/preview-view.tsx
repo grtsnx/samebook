@@ -3,6 +3,7 @@ import { SearchIcon } from "lucide-react"
 
 import { useBookContext } from "@/components/book-context"
 import { KindDot, NoteGroup, NoteList, NoteRow } from "@/components/note-row"
+import { PageHeader } from "@/components/page-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -43,21 +44,6 @@ function Reason({ why }: { why: string }) {
         )
       )}
     </>
-  )
-}
-
-function PageHeader({
-  title,
-  children,
-}: {
-  title: string
-  children: React.ReactNode
-}) {
-  return (
-    <header className="flex flex-col gap-1">
-      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-      <p className="text-sm text-pretty text-muted-foreground">{children}</p>
-    </header>
   )
 }
 

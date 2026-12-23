@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
-  KINDS, KIND_TITLES, DEFAULT_PAGE, LEARNING_PAGE, isKind, isOpens,
+  KINDS, KIND_TITLES, DEFAULT_PAGE, LEARNING_PAGE, SUGGESTED, isKind, isOpens,
   type AddResult, type HistoryEntry, type Kind, type ListOptions, type NewNote, type NewPage, type Note,
   type NoteChanges, type OpenRequest, type OpenedBook, type Page, type PageChanges, type Similar,
   errorMessage,
@@ -166,7 +166,6 @@ function overlap(a: string, b: string): { score: number; shared: string[] } {
 }
 
 /** Starts the tag that says which chapter something in Learning may belong in. */
-const FOR = 'for:';
 
 // ---- the store --------------------------------------------------------------
 export class Store {
@@ -401,13 +400,13 @@ export class Store {
     const known = this.list({ inactive: true }).some((n) => n.text.toLowerCase() === String(note.text).trim().toLowerCase());
     if (known) return undefined;
     if (!this.page(LEARNING_PAGE)) this.addPage({ name: LEARNING_PAGE, about: 'What your AI tools noticed, waiting for you to sort' });
-    return this.add({ ...note, page: LEARNING_PAGE, tags: [`${FOR}${pageName(page ?? guessPage(this, note.text))}`] }).note;
+    return this.add({ ...note, page: LEARNING_PAGE, tags: [`${SUGGESTED}${pageName(page ?? guessPage(this, note.text))}`] }).note;
   }
 
   /** What's waiting in Learning, with the chapter each one may belong in. */
   learned(): { note: Note; suggested: string }[] {
     return this.list({ pages: [LEARNING_PAGE] }).map((note) => ({
-      note, suggested: note.tags.find((t) => t.startsWith(FOR))?.slice(FOR.length) || guessPage(this, note.text),
+      note, suggested: note.tags.find((t) => t.startsWith(SUGGESTED))?.slice(SUGGESTED.length) || guessPage(this, note.text),
     }));
   }
 
@@ -415,7 +414,7 @@ export class Store {
   keep(id: string, page: string): Note {
     const note = this.get(id);
     if (note?.page !== LEARNING_PAGE) throw new Error(`nothing in Learning has the id ${id}`);
-    return this.update(id, { page, tags: note.tags.filter((t) => !t.startsWith(FOR)) });
+    return this.update(id, { page });
   }
 
   list({ pages, kind, query, inactive = false }: ListOptions = {}): Note[] {
@@ -445,6 +444,8 @@ export class Store {
     if (ch.why !== undefined) next.why = String(ch.why).trim() || undefined;
     if (ch.tags !== undefined) next.tags = cleanTags(ch.tags);
     if (ch.page !== undefined) next.page = this.ensurePage(ch.page).page.name;
+    // Once it leaves Learning, the suggestion has done its job.
+    if (next.page !== LEARNING_PAGE) next.tags = next.tags.filter((t) => !t.startsWith(SUGGESTED));
     if (!next.text) throw new Error('text is empty');
     refuseSecrets(next.text, next.why);
     const change = ch.page !== undefined && next.page !== old.page ? `moved from page ${old.page}` : 'edited';

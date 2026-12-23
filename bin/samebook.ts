@@ -77,6 +77,16 @@ async function startSync(store: Store, url: string): Promise<void> {
   print(c.yellow('Keep that repository private: it holds your whole book.'));
 }
 
+/** Opens the browser page, and keeps it running until Ctrl+C. */
+async function openInBrowser(o: Opts, view?: string): Promise<void> {
+  const port = o.port === undefined ? undefined : Number(o.port);
+  if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port < 65536)) fail(`"${o.port}" is not a port. Use a number like 4317.`);
+  const { startUi } = await import('../src/ui.ts');
+  const { url } = await startUi({ port, view });
+  print(ok(`${view ? 'Your memory map' : 'Your book'} is open at ${c.underline(view ? `${url}#${view}` : url)}`));
+  print(dim('Press Ctrl+C here to close it.'));
+}
+
 const dailyBackups = (): string[] =>
   listBackups().filter((f) => f.startsWith('samebook-')).map((f) => f.replace(/^samebook-|\.db$/g, ''));
 
@@ -472,12 +482,13 @@ Kinds: rule (always do), like (taste), avoid (never do), decision (already decid
   },
   {
     names: ['ui', 'browser', 'web'], group: 'Everyday', usage: 'samebook ui [--port 4317]', summary: 'open your book in the browser',
-    async run({ o }) {
-      const { startUi } = await import('../src/ui.ts');
-      const { url } = await startUi({ port: o.port ? Number(o.port) : 4317 });
-      print(ok(`Your book is open at ${c.underline(url)}`));
-      print(dim('Press Ctrl+C here to close it.'));
-    },
+    run: ({ o }) => openInBrowser(o),
+  },
+  {
+    names: ['memory', 'map'], group: 'Everyday', usage: 'samebook memory [--port 4317]', summary: 'see everything your AI tools know, as a map',
+    details: `Opens a map in your browser. You're in the middle, with your chapters around you and a dot for each note.
+Pull anything around and it springs back. Click a dot to read, edit or forget it.`,
+    run: ({ o }) => openInBrowser(o, 'map'),
   },
 
   {

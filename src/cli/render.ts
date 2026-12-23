@@ -180,6 +180,7 @@ export function renderHome(opts: {
     '',
     ...row('Book', [notes.length ? `${plural(notes.length, 'note')} in ${plural(chapters, 'chapter')}` : 'Empty for now'], 'list'),
     ...(notes.length ? flow(kinds, room - labelW, '  ').map((l) => ' '.repeat(labelW) + l) : [' '.repeat(labelW) + 'Each rule you save adds a line.']),
+    ...(notes.length ? row('Memory', ['all of it, as a map'], 'memory') : []),
     ...row('AI tools', working.length ? working : ['None connected'], 'check'),
     ...(guides.length ? row('Guides', guides.map((g) => `${g.title} (${g.chapterTitle})`), 'guides') : []),
     ...(skills ? row('Skills', [`${skills} installed`], 'skills') : []),
