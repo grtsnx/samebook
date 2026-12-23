@@ -713,6 +713,14 @@ test('connect: hook settings are added once, removed cleanly, and leave other ho
   const copy = (e: string): string => `[[hooks.${e}]]\n[[hooks.${e}.hooks]]\ntype = "command"\ncommand = "\\"/b\\" \\"/x/samebook.ts\\" hook codex"\n\n`;
   const other = '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "say done"\n';
   expect(c.withoutTomlHooks(`${toml}\n${copy('SessionStart')}${copy('SessionStart')}${copy('UserPromptSubmit')}${other}`)).toBe(`${toml}\n${other}`);
+  // It also puts an empty line between the matcher and the hook.
+  const spaced = `[[hooks.PreToolUse]]\nmatcher = "^Bash$"\n\n${copy('PreToolUse').split('\n').slice(1).join('\n')}`;
+  expect(c.withoutTomlHooks(`${toml}\n${spaced}${spaced}${other}`)).toBe(`${toml}\n${other}`);
+  // The hooks still count when the markers are gone, but not when one is missing.
+  const rewritten = `${toml}\n${copy('SessionStart')}${copy('UserPromptSubmit')}${copy('SubagentStart')}`;
+  expect(c.hasTomlHooks(withH)).toBe(true);
+  expect(c.hasTomlHooks(rewritten + spaced)).toBe(true);
+  expect(c.hasTomlHooks(rewritten)).toBe(false);
 });
 
 // ---------------------------------------------------------------------------------

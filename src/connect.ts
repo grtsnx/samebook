@@ -156,9 +156,13 @@ export function stripTomlBlock(src: string, name: string = NAME): string {
 }
 const TOML_HOOKS_RE = /\n*# samebook-hooks:start[\s\S]*?# samebook-hooks:end\n*/g;
 /** Codex sometimes rewrites its settings file and drops our markers, so our hooks are also found by their command. */
-const TOML_HOOK_RE = /\n*\[\[hooks\.(\w+)\]\]\n(?:matcher = .*\n)?\[\[hooks\.\1\.hooks\]\]\ntype = "command"\ncommand = .*samebook\.ts.* hook codex.*(?=\n|$)/g;
+const TOML_HOOK_RE = /\n*\[\[hooks\.(\w+)\]\]\n+(?:matcher = .*\n+)?\[\[hooks\.\1\.hooks\]\]\ntype = "command"\ncommand = .*samebook\.ts.* hook codex.*(?=\n|$)/g;
 export const withoutTomlHooks = (src: string): string =>
   src.replace(TOML_HOOKS_RE, '\n\n').replace(TOML_HOOK_RE, '\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+export function hasTomlHooks(src: string): boolean {
+  const ours = new Set([...src.matchAll(TOML_HOOK_RE)].map((m) => m[1]));
+  return Object.keys(CODEX_EVENTS).every((e) => ours.has(e));
+}
 export function withTomlHooks(src: string, command: string): string {
   const block = ['# samebook-hooks:start (added by "samebook connect"; remove with "samebook disconnect")',
     ...Object.entries(CODEX_EVENTS).flatMap(([e, matcher]) => [
@@ -226,7 +230,7 @@ const codex: Tool = {
     const problems: string[] = [];
     const m = src.match(/\[mcp_servers\.samebook\]\ncommand = (".*")\nargs = (\[.*\])/);
     if (m?.[1] && m[2] && !pathsOk(JSON.parse(m[1]), JSON.parse(m[2]))) problems.push('the plug points at files that moved');
-    return { plug: !!m, hooks: Object.keys(CODEX_EVENTS).every((e) => src.includes(`[[hooks.${e}]]`)) && src.includes('# samebook-hooks:start'), reminder: hasNudge(codexNudge), problems };
+    return { plug: !!m, hooks: hasTomlHooks(src), reminder: hasNudge(codexNudge), problems };
   },
 };
 
