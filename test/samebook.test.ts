@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -871,6 +871,39 @@ test('guides: a message for one asks to read it first, until it is read', async 
     writeFileSync(chat, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: guide.path } }] } }) + '\n');
     expect(draw()).toBe('');
     expect(says('make the ui red')).not.toContain('STOP.');
+  } finally {
+    process.env.SAMEBOOK_HOME = prev;
+  }
+});
+
+test('guides: in a very long chat, Samebook still knows the guide was read', async () => {
+  const { contextFor } = await import('../src/hooks.ts');
+  const { connectGuide } = await import('../src/guides.ts');
+  const { addStarterPages } = await import('../src/starter.ts');
+  const prev = process.env.SAMEBOOK_HOME;
+  process.env.SAMEBOOK_HOME = tmp();
+  try {
+    const repo = guideRepo();
+    repo.publish('0.1.0', 'Talk first');
+    const guide = await connectGuide(repo.dir), store = openStore(), chat = join(tmp(), 'chat.jsonl');
+    addStarterPages(store);
+    const says = (session_id: string): string => contextFor(store, { hook_event_name: 'UserPromptSubmit', prompt: 'make the ui blue', session_id, transcript_path: chat }, 'claude');
+    const talk = (JSON.stringify({ type: 'user', message: { content: 'é'.repeat(5_000) } }) + '\n').repeat(3_500);
+    const opened = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: guide.path } }] } });
+
+    // 35 MB, and nobody has opened the guide
+    writeFileSync(chat, talk);
+    expect(says('long')).toContain('STOP.');
+    // it's opened, and the app is still writing that line
+    appendFileSync(chat, opened.slice(0, -40));
+    says('long');
+    appendFileSync(chat, opened.slice(-40));
+    expect(says('long')).not.toContain('STOP.');
+    // and it's remembered as the chat grows
+    appendFileSync(chat, '\n' + talk);
+    expect(says('long')).not.toContain('STOP.');
+    // a chat Samebook hasn't seen before is read from the start
+    expect(says('new')).not.toContain('STOP.');
   } finally {
     process.env.SAMEBOOK_HOME = prev;
   }

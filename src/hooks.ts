@@ -9,7 +9,7 @@
 //   - It must be fast, and must never break a chat. Any error means: say nothing, exit 0.
 //   - A step is only held after we've saved that the rules were given, so it can't be held twice.
 //   - It doesn't repeat itself while the rules are still recent.
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { backUpIfDue } from './auto-backup.ts';
 import { formatGuides, formatReadFirst, placeGuides, updateGuidesInBackground, type PlacedGuide } from './guides.ts';
@@ -59,6 +59,8 @@ interface Seen {
   pages: Record<string, string>; // page name -> newest change it had when shown
   guides?: Record<string, string>; // guide name -> version shown
   toRead?: string[]; // guides the last message was for, that a step can still be held for
+  read?: string[]; // guides the AI has opened in this chat
+  readTo?: number; // how far into the chat file we've looked for that
   skills?: string[]; // skills already pointed out
   at?: number; // how big the chat was when all the rules were last given
   size?: number; // how big it is now, when we have to count it ourselves
@@ -153,11 +155,41 @@ function grewPast(limit: number, from: number, size: number, file: string | null
   } finally { closeSync(chat); }
 }
 
-/** Whether the AI opened this guide in this chat. Its file name shows up in the step that opened it. */
-function hasRead(guide: PlacedGuide, file: string | null | undefined): boolean {
-  if (!file || !existsSync(file) || statSync(file).size > MOST_TO_READ) return false;
-  return readFileSync(file, 'utf8').split('\n').some((line) => /"(?:tool_use|function_call|tool_call)"/.test(line)
-    && (line.includes(guide.file) || (line.includes('samebook_recall') && line.includes(`"${guide.name}"`))));
+/** Whether this line of the chat file is a step that opened the guide. Its file name shows up in that step. */
+const opens = (line: string, guide: PlacedGuide): boolean => /"(?:tool_use|function_call|tool_call)"/.test(line)
+  && (line.includes(guide.file) || (line.includes('samebook_recall') && line.includes(`"${guide.name}"`)));
+
+const PIECE = 8_000_000;
+const NEW_LINE = 10;
+/**
+ * Notes which guides the AI has opened in this chat. A long chat's file can pass 80 MB, so it's read in pieces,
+ * and only the part added since the last look.
+ */
+function noteGuidesRead(seen: Seen, guides: PlacedGuide[], file: string | null | undefined): void {
+  if (!file || !existsSync(file)) return;
+  const note = (text: string): void => {
+    const lines = text.split('\n');
+    for (const g of guides) if (!seen.read?.includes(g.name) && lines.some((line) => opens(line, g))) seen.read = [...(seen.read ?? []), g.name];
+  };
+  const chat = openSync(file, 'r');
+  try {
+    const { size } = fstatSync(chat);
+    let at = seen.readTo !== undefined && seen.readTo <= size ? seen.readTo : 0;
+    let rest = Buffer.alloc(0);
+    while (at + rest.length < size) {
+      const piece = Buffer.alloc(Math.min(PIECE, size - at - rest.length));
+      const got = readSync(chat, piece, 0, piece.length, at + rest.length);
+      if (!got) break;
+      const text = Buffer.concat([rest, piece.subarray(0, got)]);
+      const end = text.lastIndexOf(NEW_LINE) + 1;
+      note(text.toString('utf8', 0, end));
+      at += end;
+      rest = text.subarray(end);
+    }
+    // The last line may still be being written, so it's looked at now and again next time.
+    note(rest.toString('utf8'));
+    seen.readTo = at;
+  } finally { closeSync(chat); }
 }
 
 const LOOKS = new Set(['cat', 'cd', 'cut', 'diff', 'du', 'echo', 'file', 'grep', 'head', 'jq', 'ls', 'nl', 'pwd', 'rg', 'sort', 'stat', 'tail', 'tree', 'uniq', 'wc', 'which']);
@@ -227,7 +259,9 @@ export function contextFor(store: Store, input: HookInput, app?: HookApp): strin
   const newGuides = old ? placed : placed.filter((g) => seen.guides?.[g.name] !== g.version);
   // A guide is for this message when the message opened the guide's chapter.
   const isFor = (g: PlacedGuide): boolean => moment === 'prompt' ? about.has(g.page) : moment === 'act' && !!seen.toRead?.includes(g.name);
-  const unread = placed.filter((g) => isFor(g) && !hasRead(g, input.transcript_path));
+  const wanted = placed.filter((g) => isFor(g) && !seen.read?.includes(g.name));
+  if (wanted.length) noteGuidesRead(seen, placed, input.transcript_path);
+  const unread = wanted.filter((g) => !seen.read?.includes(g.name));
   seen.toRead = moment === 'prompt' ? unread.map((g) => g.name) : undefined;
   const readFirst = formatReadFirst(unread);
   if (moment === 'act' && !fresh.length && !readFirst && !(old && newGuides.length)) {
