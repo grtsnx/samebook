@@ -7,7 +7,7 @@
 // which the AI then runs again. A guide the AI still has to read holds a step in every app.
 //
 // Rules this file follows:
-//   - It must be fast, and must never break a chat. Any error means: say nothing, exit 0.
+//   - It must be fast, and must never break a chat. Any error means: exit 0, and leave a note that `samebook check` shows (proof.ts).
 //   - A step is only held after we've saved that the rules were given, so it can't be held twice.
 //   - It doesn't repeat itself while the rules are still recent.
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -16,6 +16,7 @@ import { ASKED_BY_SAMEBOOK, readersFrom, type Reader } from './ai.ts';
 import { backUpIfDue } from './auto-backup.ts';
 import { readSettings } from './backup.ts';
 import { formatGuides, formatReadFirst, placeGuides, updateGuidesInBackground, type PlacedGuide } from './guides.ts';
+import { noteFailed, noteWorked, readProof } from './proof.ts';
 import { listSkills, skillsHint, skillsLine } from './skills.ts';
 import { formatCompact, openStore, samebookHome, type Store } from './store.ts';
 import { checkWork, PASS_ON, readTurn, rulesFor, type Outcome, type Tries, type Turn } from './strict.ts';
@@ -361,7 +362,9 @@ export async function whenDone(app: HookApp, store: Store, input: HookInput, rea
   try {
     const turn = finishedWork(app, input, tries);
     if (turn) outcome = await checkWork(readers, turn, rulesFor(store, turn, folder, Object.keys(pages)), folder, tries);
-  } catch (e) { outcome = { tell: `Samebook couldn't check this answer: ${errorMessage(e)}` }; }
+  } catch (e) { outcome = { trouble: errorMessage(e), tell: `Samebook couldn't check this answer: ${errorMessage(e)}` }; }
+  if (outcome.trouble) noteFailed(app, 'checks', outcome.trouble);
+  else if (outcome.checked) noteWorked(app, 'checks');
   // Saved before the work goes back, so a chat can't be sent back forever.
   if (outcome.tries) writeSeen(chat, { ...readSeen(chat), tries: outcome.tries });
   return formatOutcome(app, outcome);
@@ -374,6 +377,23 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** What to say back to the app, after noting whether Samebook could do its job. */
+async function reply(app: HookApp, input: HookInput): Promise<string> {
+  const event = input.hook_event_name;
+  if (isDone(event)) return whenDone(app, openStore(), input, readersFrom(PROGRAMS[app]));
+  // Cursor also runs the hooks in Claude Code's settings.
+  const tool = input.cursor_version ? 'cursor' : app;
+  try {
+    const text = contextFor(openStore(), input, app);
+    if (text || readProof(tool).rules?.problem) noteWorked(tool, 'rules');
+    return formatFor(app, event, text);
+  } catch (e) {
+    // The chat goes on without the rules, and `samebook check` tells the person.
+    noteFailed(tool, 'rules', errorMessage(e));
+    return formatFor(app, event, '');
+  }
+}
+
 /** Entry point for `samebook hook <app>`. Always exits 0. */
 export async function runHook(app: HookApp): Promise<void> {
   let event: string | undefined;
@@ -383,11 +403,11 @@ export async function runHook(app: HookApp): Promise<void> {
     const input = (raw.trim() ? JSON.parse(raw) : {}) as HookInput;
     event = input.hook_event_name;
     if (process.env[ASKED_BY_SAMEBOOK]) throw new Error('Samebook is asking this AI itself');
-    out = isDone(event) ? await whenDone(app, openStore(), input, readersFrom(PROGRAMS[app])) : formatFor(app, event, contextFor(openStore(), input, app));
+    out = await reply(app, input);
     if (momentOf(event) === 'start') updateGuidesInBackground();
     if (momentOf(event) !== 'act') backUpIfDue();
   } catch {
-    out = isDone(event) ? formatOutcome(app, {}) : formatFor(app, event, '');
+    out ||= isDone(event) ? formatOutcome(app, {}) : formatFor(app, event, '');
   }
   if (out) process.stdout.write(out + '\n');
   process.exitCode = 0;

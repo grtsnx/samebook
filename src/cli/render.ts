@@ -118,7 +118,8 @@ export function renderHistory(n: Note, pages: Page[]): string {
   return out.join('\n') + '\n';
 }
 
-export interface HelperState { name: string; label: string; state: 'ok' | 'partial' | 'off' | 'missing'; problem?: string }
+/** "partial" and "off" are fixed by connecting again. "failing" needs the person. "unproven" is set up, but hasn't done its job in a chat yet. */
+export interface HelperState { name: string; label: string; state: 'ok' | 'unproven' | 'failing' | 'partial' | 'off' | 'missing'; more?: string }
 
 // ---- the book, drawn with characters ---------------------------------------------
 const PAGE_LINES = 6;
@@ -174,7 +175,7 @@ export function renderHome(opts: {
       return dim((i ? '' : label).padEnd(labelW)) + (i || prefix !== '/' ? value : `${pad(value, valueW)}  ${dim(`/${command}`)}`);
     });
   };
-  const working = helpers.filter((h) => h.state === 'ok').map((h) => h.label);
+  const working = helpers.filter((h) => h.state === 'ok' || h.state === 'unproven').map((h) => h.label);
   const text = [
     `${c.bold('Samebook')}  ${dim(`v${version}`)}`,
     'The same book for every AI.',
@@ -187,6 +188,7 @@ export function renderHome(opts: {
     ...(skills ? row('Skills', [`${skills} installed`], 'skills') : []),
     ...(learned ? row('Learning', [c.magenta(`${learned} to sort`)], 'learning') : []),
     ...helpers.filter((h) => h.state === 'partial' || h.state === 'off').map((h) => `${c.yellow(`! ${h.label} ${h.state === 'off' ? "isn't connected" : 'needs a fix'}`)}  ${dim(`${prefix}connect ${h.name}`)}`),
+    ...helpers.filter((h) => h.state === 'failing').map((h) => `${c.yellow(`! ${h.label} isn't working`)}  ${dim(`${prefix}check`)}`),
   ];
   if (!withBook) return ['', ...text.map((l) => (l ? ` ${l}` : '')), ''].join('\n');
   const book = drawBook(notes);

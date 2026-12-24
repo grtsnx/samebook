@@ -1,6 +1,6 @@
 {
   "name": "samebook",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "One shared book of your likes, rules and design decisions, with pages, for all your AI helpers.",
   "type": "module",
   "bin": {
@@ -11,6 +11,7 @@
   },
   "scripts": {
     "test": "bun test",
+    "test:real": "bun scripts/test-real.ts",
     "typecheck": "tsc --noEmit",
     "check": "tsc --noEmit && bun test",
     "ui:dev": "cd ui && bun run dev",

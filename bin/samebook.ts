@@ -237,14 +237,18 @@ function clashText(similar: Similar[]): string {
 
 async function helperStates(): Promise<HelperState[]> {
   const { LABELS, TOOLS } = await import('../src/connect.ts');
+  const { readSettings } = await import('../src/backup.ts');
+  const { judge, readProof } = await import('../src/proof.ts');
+  const strict = readSettings().strict !== false;
   return Object.entries(TOOLS).map(([name, t]): HelperState => {
     const label = LABELS[name] ?? name;
     if (!t.found()) return { name, label, state: 'missing' };
     const { plug, hooks, problems } = t.status();
-    if (!plug) return { name, label, state: 'off', problem: "It isn't connected" };
-    if (problems.length) return { name, label, state: 'partial', problem: `Something is off: ${problems.join('; ')}` };
-    if (hooks === false) return { name, label, state: 'partial', problem: "It isn't being handed your rules" };
-    return { name, label, state: 'ok' };
+    if (!plug) return { name, label, state: 'off', more: "It isn't connected" };
+    if (problems.length) return { name, label, state: 'partial', more: `Something is off: ${problems.join('; ')}` };
+    if (hooks === false) return { name, label, state: 'partial', more: "It isn't being handed your rules" };
+    const { state, text } = judge(readProof(name), strict);
+    return { name, label, state, more: text };
   });
 }
 
@@ -1126,9 +1130,8 @@ async function doctor(store: Store): Promise<void> {
   const { codexApproval } = await import('../src/codex-approval.ts');
   const [latest, syncError, helpers, approval] = await Promise.all([latestVersion(), synced, helperStates(), codexApproval()]);
   const choices = fixes(helpers);
-  // Connecting again can't fix this one. Only the person can approve hooks, inside Codex.
-  const codex = helpers.find((h) => h.name === 'codex' && h.state === 'ok');
-  if (codex && approval === 'waiting') Object.assign(codex, { state: 'partial', problem: 'Waiting for your approval. Open Codex, type /hooks and approve Samebook' });
+  const codex = helpers.find((h) => h.name === 'codex');
+  if (codex && !['missing', 'off', 'partial'].includes(codex.state) && approval === 'waiting') Object.assign(codex, { state: 'failing', more: 'Waiting for your approval. Open Codex, type /hooks and approve Samebook' });
 
   const outdated = !!latest && isNewer(latest, VERSION);
   if (outdated) choices.push({ label: `Get v${latest}`, args: ['update'] });
@@ -1149,13 +1152,16 @@ async function doctor(store: Store): Promise<void> {
   const label = (rows: CheckRow[], name: string): CheckRow[] => rows.map((x, i) => (i ? x : { ...x, label: name }));
   const groups: CheckRow[][] = [
     [{ ...version, label: 'Samebook' }, { label: 'Book', good: true, text: `${some(notes, 'note')} in ${some(chapters, 'chapter')}` }, { ...backup, label: 'Backup' }],
-    label([...helpers].sort((a, b) => Number(!!a.problem) - Number(!!b.problem)).map((h): CheckRow => h.state === 'missing'
-      ? { good: null, text: `${h.label} isn't on this computer` } : { good: h.state === 'ok', text: h.label, more: h.problem ?? (h === codex && approval === 'unknown' ? "couldn't check if you approved its hooks" : undefined) }), 'AI tools'),
+    label(helpers.map((h): CheckRow => h.state === 'missing'
+      ? { good: null, text: `${h.label} isn't on this computer` } : { good: h.state === 'ok' ? true : h.state === 'unproven' ? null : false, text: h.label, more: h.more })
+      .sort((a, b) => Number(a.good === false) - Number(b.good === false)), 'AI tools'),
     label(placeGuides(store).map((g): CheckRow => ({ good: true, text: g.title, more: `v${g.version}, a page in ${g.chapterTitle}` })), 'Guides'),
   ];
   print(renderCheck(groups));
 
   const problems = groups.flat().filter((x) => x.good === false).length;
+  const unproven = helpers.filter((h) => h.state === 'unproven').map((h) => h.label);
+  if (!problems && unproven.length) return print(` ${c.bold('Nothing is broken.')} To see if ${unproven.join(' and ')} really work${unproven.length === 1 ? 's' : ''}, send a message there, then check again.\n`);
   if (!problems) return print(` ${c.bold('Everything is working.')}\n`);
   process.exitCode = 1;
   const heading = problems === 1 ? 'One thing to fix' : `${problems} things to fix`;

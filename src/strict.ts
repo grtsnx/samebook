@@ -32,7 +32,7 @@ export interface Turn {
 export interface Broken { note: Note; problem: string; fix?: string }
 /** Kept between tries, so the AI can't be sent back forever. */
 export interface Tries { turn: string; count: number; /** what the person asked, for apps that forget it */ asked?: string }
-export interface Outcome { /** goes back to the AI */ sendBack?: string; /** shown to the person */ tell?: string; tries?: Tries }
+export interface Outcome { /** whether the work was really checked */ checked?: boolean; /** why it couldn't be */ trouble?: string; /** goes back to the AI */ sendBack?: string; /** shown to the person */ tell?: string; tries?: Tries }
 
 // ---- reading the chat ---------------------------------------------------------------
 // Claude Code, Codex and Cursor each save a chat in their own way. All three are turned into the same few pieces.
@@ -229,11 +229,12 @@ export async function checkWork(readers: Reader[], turn: Turn, notes: Note[], fo
   try {
     const pictures = folder && turn.startedAt && existsSync(folder) ? newPictures(folder, turn.startedAt) : [];
     if (rest.length) judged = await askAny(readers, promptFor(turn, rest, pictures), SHAPE, 'waiting', (answer) => readBroken(answer, rest, turn));
-  } catch (e) { trouble = `Samebook couldn't fully check this answer: ${errorMessage(e)}`; }
+  } catch (e) { trouble = errorMessage(e); }
 
   const broken = [...counted, ...judged];
-  if (!broken.length) return trouble ? { tell: trouble } : {};
+  const did = trouble ? { trouble } : { checked: true };
+  if (!broken.length) return trouble ? { ...did, tell: `Samebook couldn't fully check this answer: ${trouble}` } : did;
   const tries = { turn: turn.id, count: count + 1, asked: turn.asked.at(-1) };
-  if (count === MOST_TRIES) return { tries, tell: `Samebook sent this back ${count} times. It may still break:\n${broken.map(({ note, problem }) => `- ${note.text}\n  ${problem}`).join('\n')}` };
-  return { sendBack: `${SENT_BACK}\n${listed(broken)}\n\n${WHAT_NOW}`, tries };
+  if (count === MOST_TRIES) return { ...did, tries, tell: `Samebook sent this back ${count} times. It may still break:\n${broken.map(({ note, problem }) => `- ${note.text}\n  ${problem}`).join('\n')}` };
+  return { ...did, sendBack: `${SENT_BACK}\n${listed(broken)}\n\n${WHAT_NOW}`, tries };
 }

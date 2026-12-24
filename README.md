@@ -69,7 +69,7 @@ samebook setup
 ### Check that it worked
 
 - **In any AI tool:** start a new chat and type `samebook check`. It should say that Samebook is connected, and list your guides.
-- **In the Terminal:** type the same thing. You'll see a tick next to each tool that's connected.
+- **In the Terminal:** type the same thing. An AI tool gets a tick once Samebook has given it your rules and checked its work in a real chat. A new tool has no tick until you've sent it a message.
 
 <img src="docs/terminal/check.png" alt="samebook check: a tick next to Samebook, the book, its backup, each AI tool and the Taste guide" width="640">
 
@@ -597,6 +597,8 @@ Keep anything the AI reads short. It's sent in every chat, so each word costs pe
 |---|---|
 | `src/store.ts` | The book itself: chapters, notes, deciding what to open, clashes, history, merging |
 | `src/hooks.ts` | What the hooks hand to the AI, and remembering what it already sent, and when to send it again |
+| `src/proof.ts` | Proof that Samebook worked in each AI tool, for `samebook check` |
+| `scripts/test-real.ts` | `bun run test:real`: starts a real chat in each AI tool and checks that it followed a rule |
 | `src/server.ts` | The MCP server |
 | `src/review.ts` | `samebook review`: reading code changes and checking them against your rules |
 | `src/ai.ts` | Asking the AI tools on this computer a question |

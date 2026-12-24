@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "noUncheckedIndexedAccess": false
   },
-  "include": ["src", "bin", "test"]
+  "include": ["src", "bin", "scripts", "test"]
 }
