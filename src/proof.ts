@@ -36,7 +36,8 @@ export function judge(proof: Proof, strict: boolean): Verdict {
   const { rules, checks } = proof;
   if (rules?.problem) return { state: 'failing', text: `Couldn't hand over your rules last time: ${rules.problem}` };
   if (strict && checks?.problem) return { state: 'failing', text: `Couldn't check the last answer: ${checks.problem}` };
-  if (!rules?.at) return { state: 'unproven', text: 'is set up, but no chat has used it yet' };
+  // A chat that was already open got its rules before Samebook kept proof, so its work can be checked first.
+  if (!rules?.at) return { state: 'unproven', text: checks?.at ? `checked work ${when(checks.at)}, but hasn't been seen giving your rules yet` : 'is set up, but no chat has used it yet' };
   const gave = `gave your rules ${when(rules.at)}`;
   if (!strict) return { state: 'ok', text: gave };
   return checks?.at ? { state: 'ok', text: `${gave}, checked work ${when(checks.at)}` } : { state: 'unproven', text: `${gave}, but hasn't checked any work yet` };

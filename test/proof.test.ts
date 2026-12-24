@@ -22,6 +22,7 @@ test('proof: only real work earns a tick', () => {
   const at = '2026-12-25T09:30:00.000Z';
   expect(judge({}, true).state).toBe('unproven');
   expect(judge({ rules: { at } }, true).state).toBe('unproven');
+  expect(judge({ checks: { at } }, true)).toEqual({ state: 'unproven', text: expect.stringContaining('checked work') });
   expect(judge({ rules: { at } }, false).state).toBe('ok');
   expect(judge({ rules: { at }, checks: { at } }, true).state).toBe('ok');
   expect(judge({ rules: { at }, checks: { at, problem: 'no AI answered' } }, true)).toEqual({ state: 'failing', text: "Couldn't check the last answer: no AI answered" });
