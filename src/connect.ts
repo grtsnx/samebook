@@ -19,7 +19,7 @@ const OLD_NAMES = ['samepage']; // earlier names of this project, cleaned up on 
 const home = homedir();
 
 export const hookCommand = (app: HookApp): string => `${JSON.stringify(process.execPath)} ${JSON.stringify(BIN)} hook ${app}`;
-const isOurHook = (cmd: unknown): boolean => typeof cmd === 'string' && /same(book|page)\.(ts|js)"? hook\b/.test(cmd);
+export const isOurHook = (cmd: unknown): boolean => typeof cmd === 'string' && /same(book|page)\.(ts|js)"? hook\b/.test(cmd);
 
 export type Action = 'connect' | 'disconnect';
 

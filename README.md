@@ -243,7 +243,7 @@ Reading a rule isn't the same as following it. So when your AI finishes, a secon
 - **You'll still see the first answer.** The corrected one comes right after it. Read the last one.
 - **It tries twice.** If a rule may still be broken after that, you're told which one.
 - **It isn't perfect.** The second AI can miss a broken rule, or send back good work.
-- **It works in Claude Code, Codex, Gemini and Cursor.** Codex asks you to approve Samebook's hooks first. Type `/hooks` inside Codex.
+- **It works in Claude Code, Codex, Gemini and Cursor.** Codex asks you to approve Samebook's hooks first. Type `/hooks` inside Codex. `samebook check` tells you if it's still waiting for you.
 - **The tool you're in does the check.** If it can't, because it isn't signed in for example, Samebook asks another AI tool on your computer. That tool then gets to read that piece of the chat. Lines that look like a password or key are hidden.
 
 "Keep it short" means different things to different people. To have the words counted, put a limit on the rule:

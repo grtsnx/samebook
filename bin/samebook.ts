@@ -1123,8 +1123,12 @@ async function doctor(store: Store): Promise<void> {
   const { backupsIn, readSettings } = await import('../src/backup.ts');
   const { TIMES, isTime } = await import('../src/auto-backup.ts');
   const synced = isSyncSetUp() ? sync(store).then(() => undefined, (e: unknown) => errorMessage(e)) : undefined;
-  const [latest, syncError, helpers] = await Promise.all([latestVersion(), synced, helperStates()]);
+  const { codexApproval } = await import('../src/codex-approval.ts');
+  const [latest, syncError, helpers, approval] = await Promise.all([latestVersion(), synced, helperStates(), codexApproval()]);
   const choices = fixes(helpers);
+  // Connecting again can't fix this one. Only the person can approve hooks, inside Codex.
+  const codex = helpers.find((h) => h.name === 'codex' && h.state === 'ok');
+  if (codex && approval === 'waiting') Object.assign(codex, { state: 'partial', problem: 'Waiting for your approval. Open Codex, type /hooks and approve Samebook' });
 
   const outdated = !!latest && isNewer(latest, VERSION);
   if (outdated) choices.push({ label: `Get v${latest}`, args: ['update'] });
@@ -1146,7 +1150,7 @@ async function doctor(store: Store): Promise<void> {
   const groups: CheckRow[][] = [
     [{ ...version, label: 'Samebook' }, { label: 'Book', good: true, text: `${some(notes, 'note')} in ${some(chapters, 'chapter')}` }, { ...backup, label: 'Backup' }],
     label([...helpers].sort((a, b) => Number(!!a.problem) - Number(!!b.problem)).map((h): CheckRow => h.state === 'missing'
-      ? { good: null, text: `${h.label} isn't on this computer` } : { good: h.state === 'ok', text: h.label, more: h.problem }), 'AI tools'),
+      ? { good: null, text: `${h.label} isn't on this computer` } : { good: h.state === 'ok', text: h.label, more: h.problem ?? (h === codex && approval === 'unknown' ? "couldn't check if you approved its hooks" : undefined) }), 'AI tools'),
     label(placeGuides(store).map((g): CheckRow => ({ good: true, text: g.title, more: `v${g.version}, a page in ${g.chapterTitle}` })), 'Guides'),
   ];
   print(renderCheck(groups));
