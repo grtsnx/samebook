@@ -16,6 +16,7 @@ const CHATS: Record<HookApp, [program: string, ...args: string[]]> = {
   codex: ['codex', 'exec', '--skip-git-repo-check', '--sandbox', 'read-only', ASK],
   cursor: ['cursor-agent', '-p', '--trust', ASK],
   gemini: ['gemini', '-p', ASK],
+  antigravity: ['agy', '-p', ASK],
 };
 
 const home = mkdtempSync(join(tmpdir(), 'samebook-real-')), folder = mkdtempSync(join(tmpdir(), 'samebook-real-chat-'));

@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ANTIGRAVITY_FOLDERS } from './antigravity.ts';
 import { errorMessage } from './types.ts';
 import { bad, c, dim, ok, skip } from './cli/style.ts';
 import type { HookApp } from './hooks.ts';
@@ -144,6 +145,18 @@ export function withoutCursorHooks(cfg: Json): Json {
   return { ...cfg, hooks };
 }
 
+// ---- hooks in Antigravity's hooks.json ---------------------------------------------
+// Each tool has its own group there, so ours can be swapped or taken out whole.
+const ANTIGRAVITY_EVENTS = ['SessionStart', 'PreInvocation', 'Stop'];
+export function withAntigravityHooks(cfg: Json, command: string): Json {
+  return { ...cfg, [NAME]: Object.fromEntries(ANTIGRAVITY_EVENTS.map((e) => [e, [{ type: 'command', command, timeout: DONE.test(e) ? CHECK_SECONDS : 10 }]])) };
+}
+export function withoutAntigravityHooks({ [NAME]: _ours, ...others }: Json): Json { return others; }
+export function hasAntigravityHooks(cfg: Json): boolean {
+  const ours = cfg[NAME] as Record<string, { command?: string }[] | undefined> & { enabled?: boolean } | undefined;
+  return !!ours && ours.enabled !== false && ANTIGRAVITY_EVENTS.every((e) => ours[e]?.some((h) => isOurHook(h.command)));
+}
+
 // ---- TOML (Codex) -----------------------------------------------------------------
 /** Removes a [mcp_servers.<name>] block (and its sub-tables) from a TOML file. */
 export function stripTomlBlock(src: string, name: string = NAME): string {
@@ -174,7 +187,7 @@ export function withTomlHooks(src: string, command: string): string {
   return withoutTomlHooks(src) + '\n' + block + '\n';
 }
 
-// ---- the four tools ---------------------------------------------------------------
+// ---- the five tools ---------------------------------------------------------------
 const claudeJson = join(home, '.claude.json');
 const claudeSettings = join(home, '.claude', 'settings.json');
 const claudeNudge = join(home, '.claude', 'CLAUDE.md');
@@ -237,11 +250,11 @@ const codex: Tool = {
   },
 };
 
-function jsonApp(name: 'cursor' | 'gemini', mcpFile: string, nudgeFile: string | null, hooksFile: string,
+function jsonApp(name: 'cursor' | 'gemini' | 'antigravity', found: () => boolean, mcpFile: string, nudgeFile: string | null, hooksFile: string,
   addHooks: (cfg: Json) => Json, removeHooks: (cfg: Json) => Json, hooksOn: (cfg: Json) => boolean): Tool {
   return {
     name, hooksWhere: hooksFile.replace(home, '~'), nudgeFile,
-    found: () => existsSync(dirname(mcpFile)),
+    found,
     connect() {
       const cfg = readJson(mcpFile);
       const servers = { ...(cfg.mcpServers as Json | undefined) };
@@ -270,19 +283,26 @@ function jsonApp(name: 'cursor' | 'gemini', mcpFile: string, nudgeFile: string |
 
 const geminiSettings = join(home, '.gemini', 'settings.json');
 const GEMINI_EVENTS: Events = { SessionStart: '', BeforeAgent: '', AfterAgent: '', PreCompress: '', BeforeTool: '^(write_file|replace|run_shell_command|mcp_.*)$' };
-const gemini = jsonApp('gemini', geminiSettings, join(home, '.gemini', 'GEMINI.md'), geminiSettings,
+// The folder alone says nothing: Antigravity keeps its files there too.
+const gemini = jsonApp('gemini', () => has('gemini'), geminiSettings, join(home, '.gemini', 'GEMINI.md'), geminiSettings,
   (cfg) => withJsonHooks(cfg, GEMINI_EVENTS, hookCommand('gemini'), { name: 'samebook', timeout: 10_000 }, { timeout: CHECK_SECONDS * 1000 }),
   withoutJsonHooks, (cfg) => hasJsonHooks(cfg, GEMINI_EVENTS));
 
 const cursorHooks = join(home, '.cursor', 'hooks.json');
 // Cursor keeps its global "User Rules" inside the app, not in a file, so it gets no reminder file.
 // Cursor can add context when a chat starts and before an action, but not on each message.
-const cursor = jsonApp('cursor', join(home, '.cursor', 'mcp.json'), null, cursorHooks,
+const cursor = jsonApp('cursor', () => existsSync(join(home, '.cursor')), join(home, '.cursor', 'mcp.json'), null, cursorHooks,
   (cfg) => withCursorHooks(cfg, hookCommand('cursor')), withoutCursorHooks,
   (cfg) => Object.keys(CURSOR_EVENTS).every((e) => ((cfg.hooks as Record<string, CursorHook[]> | undefined)?.[e] ?? []).some((h) => isOurHook(h.command))));
 
-export const TOOLS: Record<string, Tool> = { claude, codex, cursor, gemini };
-export const LABELS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini' };
+// Antigravity's app, terminal command and editor all read these two files.
+const antigravityFolder = join(home, '.gemini', 'config');
+const antigravity = jsonApp('antigravity', () => has('agy') || ANTIGRAVITY_FOLDERS.some((folder) => existsSync(folder)),
+  join(antigravityFolder, 'mcp_config.json'), join(home, '.gemini', 'GEMINI.md'), join(antigravityFolder, 'hooks.json'),
+  (cfg) => withAntigravityHooks(cfg, hookCommand('antigravity')), withoutAntigravityHooks, hasAntigravityHooks);
+
+export const TOOLS: Record<string, Tool> = { claude, codex, cursor, gemini, antigravity };
+export const LABELS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini', antigravity: 'Antigravity' };
 
 export function run(action: Action, names: string[]): void {
   const picked = !names.length || names.includes('all') ? Object.keys(TOOLS) : names;

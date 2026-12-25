@@ -19,7 +19,7 @@ const FLAGS: Record<string, string> = {
   '--page': 'chapter', '--kind': 'rule, like, avoid or decision', '--why': 'the reason', '--here': 'the chapter for this folder',
   '--all': 'include forgotten notes', '--json': 'data for scripts', '--yes': 'don’t ask', '--help': 'help for this command',
 };
-const HELPERS = ['claude', 'codex', 'cursor', 'gemini', 'all'];
+const HELPERS = ['claude', 'codex', 'cursor', 'gemini', 'antigravity', 'all'];
 
 const clean = (s: string): string => s.replace(/[:\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
 

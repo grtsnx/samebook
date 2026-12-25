@@ -8,6 +8,7 @@
 ![Codex](https://img.shields.io/badge/Codex-supported-10A37F?style=flat-square)
 ![Cursor](https://img.shields.io/badge/Cursor-supported-000000?style=flat-square)
 ![Gemini](https://img.shields.io/badge/Gemini-supported-4285F4?style=flat-square)
+![Antigravity](https://img.shields.io/badge/Antigravity-new-4285F4?style=flat-square)
 ![Bun](https://img.shields.io/badge/runs_on-Bun-fbf0df?style=flat-square&logo=bun&logoColor=black)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
@@ -15,7 +16,7 @@
 
 </div>
 
-Samebook is a small book of your likes and rules that lives on your computer. Claude Code, Codex, Cursor and Gemini all read the same copy, so you only explain yourself once.
+Samebook is a small book of your likes and rules that lives on your computer. Claude Code, Codex, Cursor, Gemini and Antigravity all read the same copy, so you only explain yourself once.
 
 ## Why I made it
 
@@ -32,6 +33,7 @@ flowchart LR
     Book --> Cursor["Cursor"]
     Book --> Codex["Codex"]
     Book --> Gemini["Gemini"]
+    Book --> Antigravity["Antigravity"]
 
     style Book fill:#fef3c7,stroke:#d97706,color:#000
     style You fill:#dbeafe,stroke:#2563eb,color:#000
@@ -231,7 +233,7 @@ It happens. Your rules are read at the start, then hours of work pile up on top 
 So Samebook brings them back:
 
 - **When you send a message** in a chat that has grown long, your rules go with it.
-- **Before your AI changes something,** if your rules are far behind, Samebook hands them over again. In Claude Code and Codex the step carries on. In Gemini and Cursor, Samebook has to hold that one step first.
+- **Before your AI changes something,** if your rules are far behind, Samebook hands them over again. In Claude Code, Codex and Antigravity the step carries on. In Gemini and Cursor, Samebook has to hold that one step first.
 - **When a helper joins in.** Some AI tools start other agents to help. Those get your rules too.
 
 You may see "Samebook held this step" now and then, sometimes marked as an error. In Claude Code and Codex, that only happens when your AI still has to read a guide you added. That's it working, and you don't have to do anything.
@@ -243,8 +245,9 @@ Reading a rule isn't the same as following it. So when your AI finishes, a secon
 - **You'll still see the first answer.** The corrected one comes right after it. Read the last one.
 - **It tries twice.** If a rule may still be broken after that, you're told which one.
 - **It isn't perfect.** The second AI can miss a broken rule, or send back good work.
-- **It works in Claude Code, Codex, Gemini and Cursor.** Codex asks you to approve Samebook's hooks first. Type `/hooks` inside Codex. `samebook check` tells you if it's still waiting for you.
-- **The tool you're in does the check.** If it can't, because it isn't signed in for example, Samebook asks another AI tool on your computer. That tool then gets to read that piece of the chat. Lines that look like a password or key are hidden.
+- **It works in Claude Code, Codex, Gemini, Cursor and Antigravity.** Codex asks you to approve Samebook's hooks first. Type `/hooks` inside Codex. `samebook check` tells you if it's still waiting for you.
+- **Antigravity is new here.** It passes our tests, but it hasn't been used in a real chat yet. `samebook check` gives it a tick once it has worked in one.
+- **The tool you're in does the check.** If it can't, because it isn't signed in or it's Antigravity, Samebook asks another AI tool on your computer. That tool then gets to read that piece of the chat. Lines that look like a password or key are hidden.
 
 "Keep it short" means different things to different people. To have the words counted, put a limit on the rule:
 
@@ -581,7 +584,7 @@ bun run ui:build # rebuild the browser page after changing ui/
 
 AI tools reach the book in two ways:
 
-- **Hooks.** The AI tool runs `samebook hook <app>` when a chat starts, on every message if it can, before a tool that changes something, and when the AI is done. The command prints the chapters the task needs. If the rules are far back in the chat, it passes them on again: next to the step in Claude Code and Codex, or by holding that one step in Gemini and Cursor. A guide that still has to be read holds a step in every app. When the AI is done, it checks the work and sends it back if it breaks a rule, twice at most. If anything goes wrong, the chat simply goes on.
+- **Hooks.** The AI tool runs `samebook hook <app>` when a chat starts, on every message if it can, before a tool that changes something, and when the AI is done. The command prints the chapters the task needs. If the rules are far back in the chat, it passes them on again: next to the step in Claude Code, Codex and Antigravity, or by holding that one step in Gemini and Cursor. A guide that still has to be read holds a step in every app but Antigravity. When the AI is done, it checks the work and sends it back if it breaks a rule, twice at most. If anything goes wrong, the chat simply goes on.
 - **An [MCP](https://modelcontextprotocol.io) server.** MCP is a standard way to give an AI new tools. `samebook serve` gives it four:
 
 | Tool | What it does |
@@ -603,7 +606,8 @@ Keep anything the AI reads short. It's sent in every chat, so each word costs pe
 | `src/review.ts` | `samebook review`: reading code changes and checking them against your rules |
 | `src/ai.ts` | Asking the AI tools on this computer a question |
 | `src/guides.ts` | Guides: connecting them and getting new versions |
-| `src/connect.ts` | Connecting to Claude Code, Codex, Cursor and Gemini |
+| `src/connect.ts` | Connecting to Claude Code, Codex, Cursor, Gemini and Antigravity |
+| `src/antigravity.ts` | Turning what Antigravity's hooks say into what Samebook expects, and back |
 | `src/skills.ts` | The Agent skills chapter: finding what's installed |
 | `src/starter.ts` | The ready-made chapters |
 | `src/backup.ts` | Backups: saving them, finding them and putting them back |

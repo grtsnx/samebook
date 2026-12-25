@@ -779,7 +779,7 @@ samebook chapter rm <name> [--move-to general]   its notes move to General`,
     names: ['connect'], group: 'Setup and care', usage: 'samebook connect [all | <ai-helper> | <guide>]',
     summary: 'plug in your AI helpers, or add a guide',
     details: `samebook connect all              every AI helper on this computer
-samebook connect codex            just one: claude, codex, cursor or gemini
+samebook connect codex            just one: claude, codex, cursor, gemini or antigravity
 samebook connect taste            a guide for designing clean UI
 samebook connect ada/my-guide     any guide on GitHub
 

@@ -35,11 +35,12 @@ export interface Tries { turn: string; count: number; /** what the person asked,
 export interface Outcome { /** whether the work was really checked */ checked?: boolean; /** why it couldn't be */ trouble?: string; /** goes back to the AI */ sendBack?: string; /** shown to the person */ tell?: string; tries?: Tries }
 
 // ---- reading the chat ---------------------------------------------------------------
-// Claude Code, Codex and Cursor each save a chat in their own way. All three are turned into the same few pieces.
+// Claude Code, Codex, Cursor and Antigravity each save a chat in their own way. All four are turned into the same few pieces.
 interface Block { type?: string; text?: string; name?: string; input?: unknown; content?: unknown }
 interface Piece { from: 'person' | 'ai'; id?: string; at?: number; text: string; steps: string[] }
 interface ClaudeRow { type?: string; uuid?: string; isMeta?: boolean; isSidechain?: boolean; isCompactSummary?: boolean; origin?: { kind?: string }; timestamp?: string; message?: { content?: unknown } }
 interface CursorRow { role?: string; message?: { content?: unknown } }
+interface AntigravityRow { step_index?: number; source?: string; type?: string; content?: string; created_at?: string; tool_calls?: { name?: string; args?: unknown }[] }
 interface CodexRow {
   type?: string; timestamp?: string;
   payload?: { type?: string; role?: string; id?: string; name?: string; content?: unknown; input?: unknown; arguments?: unknown; action?: unknown; output?: unknown; internal_chat_message_metadata_passthrough?: { content_item_kinds?: string[] } };
@@ -88,7 +89,15 @@ function codexPiece({ type, timestamp, payload: p }: CodexRow): Piece | undefine
   return { from: 'person', id: p.id, at: Date.parse(timestamp ?? '') || undefined, text, steps: [] };
 }
 
-const pieceOf = (row: ClaudeRow & CursorRow & CodexRow): Piece | undefined => (row.payload ? codexPiece(row) : row.role ? cursorPiece(row) : claudePiece(row));
+function antigravityPiece({ step_index: index, source, type, content = '', created_at: at, tool_calls: calls }: AntigravityRow): Piece | undefined {
+  if (type === 'USER_INPUT') return { from: 'person', id: `step ${index}`, at: Date.parse(at ?? '') || undefined, text: /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(content)?.[1]?.trim() ?? content.trim(), steps: [] };
+  if (type === 'PLANNER_RESPONSE') return { from: 'ai', text: content.trim(), steps: (calls ?? []).map((call) => step(call.name, call.args)) };
+  // What a tool gave back. Notes from the app itself aren't part of the work.
+  return source === 'MODEL' && content ? { from: 'ai', text: '', steps: [result(content)] } : undefined;
+}
+
+type Row = Omit<ClaudeRow, 'message'> & CursorRow & CodexRow & AntigravityRow;
+const pieceOf = (row: Row): Piece | undefined => (row.step_index !== undefined ? antigravityPiece(row) : row.payload ? codexPiece(row) : row.role ? cursorPiece(row) : claudePiece(row));
 
 /** The newest message from the person, and everything the AI did since. */
 export function readTurn(file: string, lastAnswer?: string | null): Turn | undefined {
@@ -96,7 +105,7 @@ export function readTurn(file: string, lastAnswer?: string | null): Turn | undef
   let messages = 0;
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     let piece: Piece | undefined;
-    try { piece = pieceOf(JSON.parse(line) as ClaudeRow & CursorRow & CodexRow); } catch { continue; }
+    try { piece = pieceOf(JSON.parse(line) as Row); } catch { continue; }
     if (!piece) continue;
     turn.steps.push(...piece.steps);
     if (!piece.text) continue;

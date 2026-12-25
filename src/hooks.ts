@@ -12,6 +12,7 @@
 //   - It doesn't repeat itself while the rules are still recent.
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fromAntigravity, sentBackToAntigravity, toldToAntigravity, type AntigravityInput } from './antigravity.ts';
 import { ASKED_BY_SAMEBOOK, readersFrom, type Reader } from './ai.ts';
 import { backUpIfDue } from './auto-backup.ts';
 import { readSettings } from './backup.ts';
@@ -23,7 +24,7 @@ import { checkWork, PASS_ON, readTurn, rulesFor, type Outcome, type Tries, type 
 import { errorMessage, LEARNING_PAGE, type OpenedBook } from './types.ts';
 import { VERSION } from './version.ts';
 
-export const HOOK_APPS = ['claude', 'codex', 'gemini', 'cursor'] as const;
+export const HOOK_APPS = ['claude', 'codex', 'gemini', 'cursor', 'antigravity'] as const;
 export type HookApp = (typeof HOOK_APPS)[number];
 export const isHookApp = (a: unknown): a is HookApp => typeof a === 'string' && (HOOK_APPS as readonly string[]).includes(a);
 
@@ -77,8 +78,11 @@ interface Seen {
   skills?: string[]; // skills already pointed out
   at?: number; // how big the chat was when all the rules were last given
   size?: number; // how big it is now, when we have to count it ourselves
+  prompt?: string; // a fingerprint of the newest message, for apps that don't say when one is new
   tries?: Tries; // how often the newest work was sent back
 }
+
+const fingerprint = (text: string): string => Bun.hash(text).toString(36);
 
 const sessionsDir = (): string => join(samebookHome(), 'sessions');
 const sessionFile = (id: string): string => join(sessionsDir(), `${id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80)}.json`);
@@ -195,7 +199,7 @@ function grewPast(limit: number, from: number, size: number, file: string | null
 }
 
 /** Whether this line of the chat file is a step that opened the guide. Its file name shows up in that step. */
-const opens = (line: string, guide: PlacedGuide): boolean => /"(?:tool_use|function_call|tool_call)"/.test(line)
+const opens = (line: string, guide: PlacedGuide): boolean => /"(?:tool_use|function_call|tool_calls?)"/.test(line)
   && (line.includes(guide.file) || (line.includes('samebook_recall') && line.includes(`"${guide.name}"`)));
 
 /** Notes which guides the AI has opened in this chat, looking only at what was added since the last look. */
@@ -241,7 +245,9 @@ export function onlyLooks(tool: string, toolInput: unknown): boolean {
 }
 
 /** Apps that take text before a step without stopping it. A held step shows up as an error, so it's kept for when it's needed. */
-const TAKES_TEXT_BEFORE_A_STEP: ReadonlySet<HookApp | undefined> = new Set<HookApp>(['claude', 'codex']);
+const TAKES_TEXT_BEFORE_A_STEP: ReadonlySet<HookApp | undefined> = new Set<HookApp>(['claude', 'codex', 'antigravity']);
+/** Apps that can't be made to hold a step. The AI is only told. */
+const NEVER_HOLDS: ReadonlySet<HookApp | undefined> = new Set<HookApp>(['antigravity']);
 
 /** The text to hand the AI, or '' when there's nothing to say. Before an action, text that starts with HOLD stops the step. */
 export function contextFor(store: Store, input: HookInput, app?: HookApp): string {
@@ -257,6 +263,7 @@ export function contextFor(store: Store, input: HookInput, app?: HookApp): strin
   if (moment === 'act' && (!session || /samebook/i.test(input.tool_name ?? '') || onlyLooks(input.tool_name ?? '', input.tool_input))) return '';
 
   if (moment === 'start') tidySessions();
+  if (moment === 'prompt' && app === 'antigravity') seen.prompt = fingerprint(input.prompt ?? '');
   const topic = moment === 'prompt' ? input.prompt : moment === 'act' ? actionWords(input.tool_input) : undefined;
   let book = store.open({ folder, topic });
   const about = new Set(book.pages.filter((entry) => !/^(?:always open|you are working in)/.test(entry.why)).map((entry) => entry.page.name));
@@ -302,7 +309,7 @@ export function contextFor(store: Store, input: HookInput, app?: HookApp): strin
   const skills = fitting.map((s) => `An installed skill that may fit this message: ${s.name}. To use it, read ${s.path} first.`).join('\n');
   const rules = (header: string, closed: OpenedBook['closed']): string =>
     fresh.length || closed.length ? cap(`${header}\n${formatCompact({ pages: fresh, closed }, { closed: closed.length > 0 })}`) : '';
-  if (moment === 'act') return joinLines(readFirst || !TAKES_TEXT_BEFORE_A_STEP.has(app) ? HOLD : REMINDER, guides, rules(HEADER, []), readFirst);
+  if (moment === 'act') return joinLines(!NEVER_HOLDS.has(app) && (readFirst || !TAKES_TEXT_BEFORE_A_STEP.has(app)) ? HOLD : REMINDER, guides, rules(HEADER, []), readFirst);
   if (!old) return joinLines(guides, rules(MORE_HEADER, []), skills, readFirst);
 
   const total = store.list().filter((n) => n.page !== LEARNING_PAGE).length;
@@ -313,6 +320,7 @@ export function contextFor(store: Store, input: HookInput, app?: HookApp): strin
 
 /** Wrap the text the way each app expects. */
 export function formatFor(app: HookApp, event: string | undefined, text: string): string {
+  if (app === 'antigravity') return toldToAntigravity(text);
   if (momentOf(event) === 'act') {
     if (app === 'cursor') return JSON.stringify(text ? { permission: 'deny', agent_message: text, user_message: 'Samebook: reading your rules first' } : { permission: 'allow' });
     if (!text) return app === 'gemini' ? '{}' : '';
@@ -325,9 +333,9 @@ export function formatFor(app: HookApp, event: string | undefined, text: string)
   return JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text } });
 }
 
-/** The moment the AI says it's done: "Stop" in Claude Code and Codex, "AfterAgent" in Gemini, "stop" in Cursor. */
+/** The moment the AI says it's done: "Stop" in Claude Code and Codex, "AfterAgent" in Gemini, "stop" in Cursor, "Stop" in Antigravity. */
 const isDone = (event: string | undefined): boolean => /^(?:stop|AfterAgent)$/i.test(event ?? '');
-const PROGRAMS: Record<HookApp, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', cursor: 'cursor-agent' };
+const PROGRAMS: Record<HookApp, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', cursor: 'cursor-agent', antigravity: 'agy' };
 
 /** The work to check. Gemini hands over the message and the answer. The others save the whole chat in a file. */
 function finishedWork(app: HookApp, input: HookInput, before: Tries | undefined): Turn | undefined {
@@ -345,6 +353,7 @@ function finishedWork(app: HookApp, input: HookInput, before: Tries | undefined)
 
 /** Says the outcome the way each app expects. Cursor can't show the person a message, so its AI is asked to pass it on. */
 function formatOutcome(app: HookApp, { sendBack, tell, tries }: Outcome): string {
+  if (app === 'antigravity') return sentBackToAntigravity(sendBack ?? (tell && tries ? `${PASS_ON}\n${tell}` : undefined));
   if (app === 'cursor') return JSON.stringify(sendBack ? { followup_message: sendBack } : tell && tries ? { followup_message: `${PASS_ON}\n${tell}` } : {});
   if (sendBack) return JSON.stringify({ decision: app === 'gemini' ? 'deny' : 'block', reason: sendBack });
   return tell ? JSON.stringify({ systemMessage: tell }) : app === 'gemini' ? '{}' : '';
@@ -400,7 +409,8 @@ export async function runHook(app: HookApp): Promise<void> {
   let out = '';
   try {
     const raw = await readStdin();
-    const input = (raw.trim() ? JSON.parse(raw) : {}) as HookInput;
+    const said = (raw.trim() ? JSON.parse(raw) : {}) as HookInput & AntigravityInput;
+    const input = app === 'antigravity' ? fromAntigravity(said, (chat, message) => readSeen(chat).prompt !== fingerprint(message)) : said;
     event = input.hook_event_name;
     if (process.env[ASKED_BY_SAMEBOOK]) throw new Error('Samebook is asking this AI itself');
     out = await reply(app, input);
